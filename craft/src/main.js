@@ -5,7 +5,7 @@
    昼夜と 地下の 明るさ・セーブ（4スロット）・共有・画面の ボタン
    ========================================================= */
 import * as THREE from "three";
-import { VERSION, WORLD, RENDER, PLAYER, XP, CAM, DAY_LEN, NIGHT, MOB, AUTOSAVE_SEC } from "./config.js";
+import { VERSION, WORLD, RENDER, PLAYER, XP, CAM, DAY_LEN, NIGHT, MOB, AUTOSAVE_SEC, DROP } from "./config.js";
 import { B, BLOCKS, isTarget, isSolid } from "./blocks.js";
 import { I, ITEMS, itemName, isPlaceable, FOOD, HOTBAR_N, INV_N, ALL_ITEMS, START_INV, TOOL_KEYS, TIER_SHORT, toolName, hitsNeeded, dropOf, POWER, RECIPES, matchRecipe, layoutRecipe } from "./items.js";
 import { COLORS, COLOR_INDEX, START_COLORS, nextColor } from "./colors.js";
@@ -20,6 +20,7 @@ import { loadNorun } from "./norun.js";
 import { Mobs, ANIMALS } from "./mobs.js";
 import { ArtScreen } from "./art.js";
 import { NameTag } from "./nametag.js";
+import { Drops } from "./drops.js";
 import { sfx, unlock } from "./sfx.js";
 
 const $ = (id) => document.getElementById(id);
@@ -108,6 +109,8 @@ function invRemove(id, n) {
   for (let i = INV_N - 1; i >= 0 && n > 0; i--) { const s = g.inv[i]; if (s && s.id === id) { const k = Math.min(n, s.n); s.n -= k; n -= k; if (!s.n) g.inv[i] = null; } }
   return n === 0;
 }
+/* あと 何こ 入るか */
+function invSpace(id) { let n = 0; for (const s of g.inv) n += !s ? PLAYER.stack : s.id === id ? Math.max(0, PLAYER.stack - s.n) : 0; return n; }
 function takeFromSlot(i, n = 1) { const s = g.inv[i]; if (!s) return; s.n -= n; if (s.n <= 0) g.inv[i] = null; }
 const selItem = () => g.inv[g.sel];
 
@@ -268,6 +271,42 @@ function fillSlot(el, s) {
   if (!s) return;
   el.appendChild(iconOf(s.id));
   if (s.n > 1) { const n = document.createElement("span"); n.className = "num"; n.textContent = s.n; el.appendChild(n); }
+}
+
+/* ---------- 落ちて いる アイテム（こわした 物・すてた 物）。近づくと 吸いこむ ---------- */
+const drops = new Drops(scene, tex, (look) => (BLOCKS[look] ? tileIcon(atlas, BLOCKS[look].icon, 32) : drawIcon(ITEMS[look].icon)));
+let fullToastAt = -1e9, pickSfxAt = -1e9;
+function pickUp(id, n) {
+  const left = invAdd(id, n);
+  if (left < n) {
+    const now = performance.now();
+    if (now - pickSfxAt > 70) { sfx.pick(); pickSfxAt = now; }
+    g.counters.picked = (g.counters.picked || 0) + (n - left);
+    refreshHotbar(); touchSave();
+    if ($("bag").classList.contains("show")) renderBag();
+  }
+  return left;
+}
+function pickFull() {
+  const now = performance.now();
+  if (now - fullToastAt > 4000) { fullToastAt = now; toast("かばんが いっぱいで ひろえないよ"); }
+}
+/* こわした ブロックを その場に 落とす（ポンと とび出して 少し ころがる） */
+function dropAt(id, x, y, z, look) { return drops.spawn(id, 1, x + 0.5, y + 0.25, z + 0.5, { look }); }
+/* 持ち物の マス i から n こ すてる（のるんの 前の 足もとに 落ちる） */
+function throwFromSlot(i, n) {
+  const s = g.inv[i];
+  if (!s || !g.playing) return 0;
+  const k = Math.min(n, s.n), id = s.id, p = g.player;
+  takeFromSlot(i, k);
+  const fx = Math.sin(g.faceYaw), fz = Math.cos(g.faceYaw);
+  drops.spawn(id, k, p.x + fx * 0.35, p.y + p.h * 0.55, p.z + fz * 0.35, {
+    vx: fx * DROP.throwSpeed + (Math.random() - 0.5) * 0.4, vy: DROP.throwUp, vz: fz * DROP.throwSpeed + (Math.random() - 0.5) * 0.4,
+    delay: DROP.throwDelay, thrown: true, look: id === B.COLOR ? B.COLOR + g.colorSel : id,
+  });
+  g.counters.thrown = (g.counters.thrown || 0) + k;
+  sfx.toss(); refreshHotbar(); touchSave();
+  return k;
 }
 
 /* ホットバー：持ち物の 0〜8 番 */
@@ -472,8 +511,8 @@ function hit() {
   setBlock(t.x, t.y, t.z, B.AIR);
   const drop = dropOf(t.id);
   let msg = "";
-  if (drop && invAdd(drop, 1) > 0) msg = "かばんが いっぱいで ひろえなかった…";
-  if (t.id === B.LEAF && roll(0.3)) { invAdd(I.BERRY, 1); msg = msg || "きのみが おちて きた！"; }
+  if (drop) dropAt(drop, t.x, t.y, t.z, t.id);                    // 持ち物には 入れず、その場に 落とす（近づくと 吸いこむ）
+  if (t.id === B.LEAF && roll(0.3)) { dropAt(I.BERRY, t.x, t.y, t.z); msg = "きのみが おちて きた！"; }
   if (t.id === B.FLOWER) { const c = nextColor("flower", g.colors); if (!(c && roll(0.5) && unlockColor(c))) msg = "おはなを つんだよ"; else msg = ""; }
   if (t.id === B.STAR) { const c = nextColor("ore", g.colors); if (c && roll(0.15) && unlockColor(c)) msg = ""; }     // レア色：ほしのいしから
   if (msg) toast(msg);
@@ -505,18 +544,44 @@ function eat(slot) {
   refreshHotbar(); refreshStatus(); touchSave();
   return true;
 }
+/* 置こうと する マスが のるんの 体と かさなる 時、のるんを どこへ 動かせば 置けるか（本家に 近い 形）
+   - 足もとの マス → のるんを その 上に のせる（足もとに 置いて 乗る＝はしご のぼり）
+   - 体の はしが 少し かかる だけ → 横に そっと 押し出す（かべに めりこむ 向きには 押さない）
+   いちばん 動きの 小さい 物を えらぶ。どれも だめなら null（置けない） */
+function roomFor(x, y, z) {
+  const p = g.player, hw = p.w / 2, e = 2e-3, opts = [];
+  const lift = y + 1 - p.y;
+  if (lift > 0 && lift <= 1.05 && !p.collides(p.x, y + 1, p.z)) opts.push({ x: p.x, y: y + 1, z: p.z, cost: lift * 0.8, kind: "up" });
+  for (const [ax, az, nx, nz] of [[1, 0, x + 1 + hw + e, p.z], [-1, 0, x - hw - e, p.z], [0, 1, p.x, z + 1 + hw + e], [0, -1, p.x, z - hw - e]]) {
+    const dist = Math.abs(ax ? nx - p.x : nz - p.z);
+    if (dist > PLAYER.pushMax || (ax ? Math.sign(nx - p.x) !== ax : Math.sign(nz - p.z) !== az)) continue;
+    if (!p.collides(nx, p.y, nz)) opts.push({ x: nx, y: p.y, z: nz, cost: dist, kind: "side" });
+  }
+  opts.sort((a, b) => a.cost - b.cost);
+  return opts[0] || null;
+}
 function placeBlock() {
   const t = g.target;
   if (!t) return false;
   const s = selItem();
-  g.lastNo = "";
+  g.lastNo = ""; g.lastPlace = "";
   if (!s) { g.lastNo = "none"; return false; }
   if (!isPlaceable(s.id)) { g.lastNo = "notblock"; toast(itemName(s.id) + " は おけないよ"); sfx.no(); return false; }
-  const x = t.x + t.nx, y = t.y + t.ny, z = t.z + t.nz;
+  // ねらった 面の となりの マスに 置く。おはなを ねらった 時は おはなと 入れかえる（本家の 草と 同じ）
+  const onFlower = t.id === B.FLOWER;
+  const x = onFlower ? t.x : t.x + t.nx, y = onFlower ? t.y : t.y + t.ny, z = onFlower ? t.z : t.z + t.nz;
   if (!g.world.inside(x, y, z)) { g.lastNo = "outside"; toast("そこには おけないよ"); sfx.no(); return false; }
   const cur = g.world.get(x, y, z);
-  if (cur !== B.AIR && cur !== B.WATER) { g.lastNo = "filled"; return false; }
-  if (BLOCKS[s.id].solid && g.player.overlapsCell(x, y, z)) { g.lastNo = "norun"; toast("のるんが いるよ"); sfx.no(); return false; }
+  if (cur !== B.AIR && cur !== B.WATER && cur !== B.FLOWER) { g.lastNo = "filled"; return false; }
+  if (cur === B.FLOWER && s.id === B.FLOWER) { g.lastNo = "filled"; return false; }
+  const p = g.player;
+  if (BLOCKS[s.id].solid && p.overlapsCell(x, y, z)) {
+    const r = roomFor(x, y, z);
+    if (!r) { g.lastNo = "norun"; toast("のるんが じゃまで おけないよ"); sfx.no(); return false; }
+    if (r.kind === "up") { p.stepVis -= r.y - p.y; p.y = r.y; if (p.vy < 0) p.vy = 0; p.onGround = true; }
+    else { p.x = r.x; p.z = r.z; }
+    g.lastPlace = r.kind;
+  }
   setBlock(x, y, z, s.id === B.COLOR ? B.COLOR + g.colorSel : s.id);
   if (!creative()) takeFromSlot(g.sel);           // クリエイティブは へらない
   g.counters.placed++;
@@ -597,6 +662,8 @@ function renderBag() {
   if (creative()) for (const id of ALL_ITEMS) all.appendChild(cellBtn("", { id, n: 1 }, () => { const left = invAdd(id, PLAYER.stack); bagMsg(left ? "かばんが いっぱいだよ" : itemName(id) + " を かばんに いれたよ"); renderBag(); refreshHotbar(); touchSave(); }, { id }));
   const cur = bag.cursor >= 0 ? g.inv[bag.cursor] : null;
   $("eatBtn").style.display = cur && FOOD[cur.id] ? "" : "none";
+  $("toss1").style.display = cur ? "" : "none";
+  $("tossAll").style.display = cur && cur.n > 1 ? "" : "none";
   $("cBook").classList.toggle("sel", bag.book);
   $("bagMsg").textContent = bag.msg || (cur ? "「" + itemName(cur.id) + "」を もって いるよ。マスを おすと おける／べつの かばんの マスで いれかえ" : (bag.size === 3 ? "さぎょうだいの ちかく：3×3 で つくれるよ" : "てもとでは 2×2。さぎょうだいの ちかくなら 3×3"));
 }
@@ -611,6 +678,31 @@ $("bagClose").addEventListener("click", () => closeOv("bag"));
 $("cresult").addEventListener("click", doCraft);
 $("cClear").addEventListener("click", () => { bag.cells.fill(0); bagMsg(""); renderBag(); });
 $("cBook").addEventListener("click", () => { bag.book = !bag.book; renderBag(); });
+/* すてる：「1こ」は ながおしで つづけて すてる。「ぜんぶ」は その マスを まるごと */
+function tossCur(all) {
+  if (bag.cursor < 0 || !g.inv[bag.cursor]) { bag.cursor = -1; renderBag(); return 0; }
+  const s = g.inv[bag.cursor], name = itemName(s.id);
+  const k = throwFromSlot(bag.cursor, all ? s.n : 1);
+  if (!g.inv[bag.cursor]) bag.cursor = -1;
+  bagMsg(k ? name + " を " + k + "こ すてたよ（あしもとに おちて いるよ）" : "");
+  renderBag();
+  return k;
+}
+{
+  const b = $("toss1");
+  let timer = 0, rep = 0;
+  const stop = () => { clearTimeout(timer); clearInterval(rep); timer = rep = 0; b.classList.remove("on"); };
+  b.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); unlock(); stop(); b.classList.add("on");
+    try { b.setPointerCapture(e.pointerId); } catch (err) { /* 合成イベント */ }
+    if (!tossCur(false)) { stop(); return; }
+    timer = setTimeout(() => { rep = setInterval(() => { if (!tossCur(false) || $("toss1").style.display === "none") stop(); }, 110); }, 450);
+  });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, stop);
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+  b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tossCur(false); } });
+}
+$("tossAll").addEventListener("click", () => tossCur(true));
 $("eatBtn").addEventListener("click", () => { if (bag.cursor >= 0 && eat(bag.cursor)) { if (!g.inv[bag.cursor]) bag.cursor = -1; bagMsg("もぐもぐ… おなかが ふくれた"); renderBag(); } else bagMsg("おなか いっぱい"); });
 
 /* ---------- 近くの 物（さぎょうだい・ベッド・水）を しらべる ---------- */
@@ -787,6 +879,7 @@ const input = new Input(canvas, els, {
   select: (i) => selectSlot(i),
   cycle: (d) => selectSlot(g.sel + d),
   bag: openBag, paint: openArt, view: toggleView,
+  toss: (all) => { if (!g.playing || g.paused || g.sleeping) return; const s = selItem(); if (!s) return; const name = itemName(s.id), k = throwFromSlot(g.sel, all ? s.n : 1); if (k) toast(name + " を " + k + "こ すてたよ"); },
   nextTool: () => { const l = heldList(); setHeld(l[(l.indexOf(g.held) + 1) % l.length]); },
   gesture: () => unlock(),
   modeChanged: (touch) => document.body.classList.toggle("touch", touch),
@@ -877,6 +970,7 @@ function updateSky(dt) {
   sun.position.set(p.x + Math.cos(a) * 30, p.y + Math.abs(s) * 40 + 8, p.z + 18); sun.target.position.set(p.x, p.y, p.z); sun.target.updateMatrixWorld();
   heldMat.color.setRGB(charB, charB, charB, THREE.SRGBColorSpace); fpMat.color.copy(heldMat.color);
   if (mobs.pet) mobs.pet.mesh.material.color.copy(heldMat.color);
+  drops.setLight(charB);
   g.light = { day, blocks: b, cave: NIGHT.cave, near: g.noGlow ? 0 : NIGHT.near, chars: charB, sky: skyHere, lamp, hemi: hemi.intensity, sun: sun.intensity };
   const icon = day > 0.5 ? "🌞" : "🌙";
   if ($("clock").textContent !== icon) $("clock").textContent = icon;
@@ -941,7 +1035,7 @@ function saveNow(manual) {
 }
 function resetRuntime() {
   g.target = null; g.dig = null; g.fish = null; bobber.visible = false; g.invuln = 0; g.regenT = PLAYER.regenSec;
-  benchArmed = false; benchAway = 0; mobs.clear(); mobs.clearAnimals(); g.faceYaw = Math.PI;
+  benchArmed = false; benchAway = 0; mobs.clear(); mobs.clearAnimals(); drops.clear(); g.faceYaw = Math.PI;
   g.player.world = g.world; g.player.fly = false;
   clearChunks(); skyHere = 1; charB = 1;
 }
@@ -1200,6 +1294,8 @@ function frame(now) {
     saveSoon -= dt;
     if (saveSoon <= 0) saveNow(false);
   }
+  // 落ちて いる アイテム：画面（もちもの 等）が 開いて いる 間も 落ちる 動きは 続ける。拾うのは あそんで いる 間だけ
+  if (g.playing && !g.sleeping) drops.update(dt, g.world, g.player, !g.paused, invSpace, pickUp, pickFull);
   pending = updateChunks(RENDER.buildPerFrame);
   updateSky(dt);
   updateNorun(dt, now);
@@ -1267,11 +1363,14 @@ if (DEBUG) {
       norun: g.norun && { source: g.norun.source, size: g.norun.size }, camDist: g.camDist,
       hitbox: { w: g.player.w, h: g.player.h }, errors: errors.slice(), highlight: hl.visible, lastNo: g.lastNo || "", lastShareError: g.lastShareError || "",
       bag: { size: bag.size, cells: bag.cells.slice(), cursor: bag.cursor },
+      drops: drops.list.map((d) => ({ id: d.id, n: d.n, x: d.x, y: d.y, z: d.z, ground: d.ground, pull: d.pull, age: d.age, thrown: d.thrown })), lastPlace: g.lastPlace || "",
     }),
     /* 速さの 目安：fps、1コマの 処理時間、描いて いる チャンク・三角形・描画回数 */
     perf: (reset) => ({ fps, jsMs, jsMax: reset ? (jsMax = 0) : jsMax, chunks: chunkMap.size, pending, tris: renderer.info.render.triangles, calls: renderer.info.render.calls, geos: renderer.info.memory.geometries }),
     block: (x, y, z) => g.world.get(x, y, z),
     count: (id) => invCount(id),
+    drop: (id, n, dx = 0, dz = 1.5) => { const p = g.player; return !!drops.spawn(id, n, p.x + dx, p.y + 0.5, p.z + dz, { vx: 0, vz: 0, vy: 0 }); },
+    clearDrops: () => drops.clear(),
     give: (id, n) => { invAdd(id, n); refreshAllUI(); },
     clearInv: () => { g.inv.fill(null); refreshAllUI(); },
     setTime: (t) => { g.time = t; },

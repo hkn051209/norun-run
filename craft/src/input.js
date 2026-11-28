@@ -10,6 +10,7 @@
      - マウスドラッグ＝見まわす、左クリック＝たたく、右クリック＝おく／たべる／えさ
      - 1〜9・ホイール＝ホットバー、E＝その場の ボタン（ねる・つり）、C か I＝もちもの、
        B＝おえかき、Q＝道具の 持ちかえ、F＝一人称／三人称
+       G＝えらんで いる ホットバーの 物を 1こ すてる（Shift＋G で まるごと）
    ========================================================= */
 import { CAM } from "./config.js";
 
@@ -46,6 +47,7 @@ export class Input {
       if (e.code === "KeyC" || e.code === "KeyI") this.h.bag();
       if (e.code === "KeyB") this.h.paint();
       if (e.code === "KeyQ") this.h.nextTool();
+      if (e.code === "KeyG") this.h.toss(e.shiftKey);
       if (e.code === "KeyF") this.h.view();
     });
     addEventListener("keyup", (e) => this.keys.delete(e.code));

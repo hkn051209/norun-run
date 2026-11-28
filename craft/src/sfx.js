@@ -39,7 +39,9 @@ export const sfx = {
   hurt: () => tone("sawtooth", 260, 110, 0.2, 0.1),
   pop: () => { tone("sine", 500, 900, 0.1, 0.16); tone("sine", 900, 1300, 0.12, 0.1, 0.08); },
   color: () => [523, 659, 784, 1047].forEach((f, i) => tone("sine", f, f, 0.16, 0.12, i * 0.09)),
-  splash: () => tone("sine", 700, 250, 0.18, 0.08),
+  pick: () => tone("sine", 760, 1240, 0.07, 0.09),                  // 落ちて いる 物を 拾う
+  toss: () => tone("sine", 420, 260, 0.09, 0.08),                   // すてる
+  splash:() => tone("sine", 700, 250, 0.18, 0.08),
   bite: () => { tone("square", 880, 880, 0.06, 0.1); tone("square", 880, 880, 0.06, 0.1, 0.1); },
   sleep: () => [659, 523, 392].forEach((f, i) => tone("sine", f, f, 0.3, 0.1, i * 0.25)),
 };

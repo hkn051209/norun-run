@@ -5,7 +5,7 @@
      （ファイルを 直したら、次の 次の 起動で 新しく なる。すぐ 切りかえたい 時は CACHE の 数字を 上げる）
    - よその サーバー（共有の Firebase）への 通信には さわらない
    ========================================================= */
-const CACHE = "norun-craft-v3.0.0";
+const CACHE = "norun-craft-v3.1.0";
 const FILES = [
   "./",
   "index.html",
@@ -28,6 +28,7 @@ const FILES = [
   "src/norun.js",
   "src/norun-model.js",
   "src/sfx.js",
+  "src/drops.js",
   "lib/three.module.min.js",
   "lib/addons/GLTFLoader.js",
   "lib/addons/BufferGeometryUtils.js",
