@@ -209,7 +209,7 @@ export function makeAtlas() {
   // いろブロック：白い 絵に、あとで 色を かける
   paint(img, T.COLOR, 209, (x, y, r) => {
     if (x === 0 || y === 0) return [255, 255, 255];
-    if (x === 15 || y === 15) return [196, 196, 196];
+    if (x === 15 || y === 15) return [218, 218, 218];          // v3.2：196 → 218（となりとの 境目を やわらかく）
     return (x % 5 === 2 && y % 5 === 2) ? [255, 255, 255] : shade([232, 232, 232], 0.98 + r() * 0.03);
   });
   // レア色（きん・ぎん）：金属の つや（ななめの 光の すじ）
@@ -256,8 +256,68 @@ export function makeAtlas() {
     ".....wwwwww.....",
   ], { k: [50, 28, 76], w: [246, 250, 255], o: [255, 150, 60], r: [232, 80, 90], b: [70, 70, 90] }, () => [0, 0, 0, 0]));
 
+  // とびら（v3.2）：明るい 木の とびらに まるい まど と ピンクの とって
+  const doorWood = (x, y, r) => shade([238, 204, 156], (y % 5 === 4 ? 0.93 : 1) * (0.97 + r() * 0.05));
+  paint(img, T.DOOR, 275, stamp([
+    "oooooooooooooooo",
+    "o..............o",
+    "o...oooooooo...o",
+    "o..owwwwwwhwo..o",
+    "o..owwwwwhwwo..o",
+    "o..owwwwwwwwo..o",
+    "o..owwwwwwwwo..o",
+    "o...oooooooo...o",
+    "o..............o",
+    "o..........kk..o",
+    "o..........kk..o",
+    "o..............o",
+    "o.llllllllllll.o",
+    "o.l..........l.o",
+    "o.llllllllllll.o",
+    "oooooooooooooooo",
+  ], { o: [196, 148, 104], w: [196, 234, 252], h: [255, 255, 255], k: [255, 140, 190], l: [222, 180, 130] }, doorWood));
+  // はしご（v3.2）：2本の 柱と 横木。すき間は とうめい
+  paint(img, T.LADDER, 286, (x, y, r) => {
+    const rail = x === 2 || x === 3 || x === 12 || x === 13;
+    const rung = (y % 5 === 2 || y % 5 === 3) && x > 3 && x < 12;
+    if (!rail && !rung) return [0, 0, 0, 0];
+    const edge = x === 2 || x === 12 || y % 5 === 3;
+    return shade([214, 168, 116], (edge ? 0.86 : 1) * (0.97 + r() * 0.05));
+  });
+
+  cuteFinish(img);
   ctx.putImageData(img, 0, 0);
   return cv;
+}
+
+/* v3.2「かわいい」仕上げ：アトラス ぜんたいを 少し 明るく やわらかく する（戻しやすい ように ここ 1か所に まとめた）
+   - lift：白に まぜる 割合（明るく・パステル寄りに）
+   - calm：タイルの 中の ざらざら（平均からの ずれ）を へらす 割合（境目・模様が キツく 見えない ように）
+   - warm：ほんの 少し あたたかい 色に
+   CUTE.on を false に すれば v3.1 の 絵に もどる。いろブロック・きん/ぎん の 下地（色を かける 白い 絵）は 変えない */
+export const CUTE = { on: true, lift: 0.17, calm: 0.45, warm: 3 };
+function cuteFinish(img) {
+  if (!CUTE.on) return;
+  const skip = new Set([T.COLOR, T.METAL]);
+  const W = TILE * GRID, d = img.data;
+  for (let tile = 0; tile < GRID * GRID; tile++) {
+    if (skip.has(tile)) continue;
+    const ox = (tile % GRID) * TILE, oy = Math.floor(tile / GRID) * TILE;
+    let n = 0; const m = [0, 0, 0];
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) { const i = ((oy + y) * W + ox + x) * 4; if (d[i + 3] < 8) continue; m[0] += d[i]; m[1] += d[i + 1]; m[2] += d[i + 2]; n++; }
+    if (!n) continue;
+    m[0] /= n; m[1] /= n; m[2] /= n;
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      const i = ((oy + y) * W + ox + x) * 4;
+      if (d[i + 3] < 8) continue;
+      for (let k = 0; k < 3; k++) {
+        let v = d[i + k] + (m[k] - d[i + k]) * CUTE.calm;
+        v = v + (255 - v) * CUTE.lift;
+        if (k === 0) v += CUTE.warm; else if (k === 2) v -= CUTE.warm * 0.5;
+        d[i + k] = clamp(v);
+      }
+    }
+  }
 }
 
 /* ブロックの タイル 1まいを 小さい canvas に 写す。tint（#rrggbb）が あれば 色を かける */
@@ -343,6 +403,16 @@ export function drawIcon(kind, tier = 1) {
     c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 13 : 27; c.lineTo(32 + Math.cos(a) * r, 34 + Math.sin(a) * r); } c.closePath(); c.fill();
     c.strokeStyle = "#8f5a26"; c.lineWidth = 3; c.stroke();
     c.fillStyle = "#6a3c1a"; for (const [x, y] of [[32, 26], [25, 38], [40, 38], [32, 34]]) { c.beginPath(); c.arc(x, y, 2.6, 0, Math.PI * 2); c.fill(); }
+  } else if (kind === "bucket" || kind === "bucketWater") {
+    // バケツ（v3.2）：あわい 水色がかった 銀色。みずいりは 上に 水が 見える
+    c.strokeStyle = "#8a96aa"; c.lineWidth = 4; c.beginPath(); c.arc(32, 26, 19, Math.PI * 1.05, Math.PI * 1.95); c.stroke();
+    c.fillStyle = "#c9d3e2"; c.beginPath(); c.moveTo(12, 24); c.lineTo(52, 24); c.lineTo(46, 56); c.quadraticCurveTo(32, 61, 18, 56); c.closePath(); c.fill();
+    c.strokeStyle = "#8a96aa"; c.lineWidth = 3; c.stroke();
+    c.fillStyle = "rgba(255,255,255,.65)"; c.fillRect(19, 30, 5, 20);
+    c.fillStyle = kind === "bucketWater" ? "#5cb8f2" : "#7d889c";
+    c.beginPath(); c.ellipse(32, 24, 20, 6, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#8a96aa"; c.lineWidth = 3; c.stroke();
+    if (kind === "bucketWater") { c.fillStyle = "rgba(255,255,255,.8)"; c.beginPath(); c.ellipse(25, 23, 6, 2, 0, 0, Math.PI * 2); c.fill(); }
   } else if (kind === "hand") {
     c.fillStyle = "#fff"; c.strokeStyle = "#5a4a6a"; c.lineWidth = 3;
     c.beginPath(); c.ellipse(32, 36, 17, 15, 0, 0, Math.PI * 2); c.fill(); c.stroke();

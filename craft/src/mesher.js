@@ -12,13 +12,17 @@ import { B, BLOCKS, isOpaque } from "./blocks.js";
 import { COLORS } from "./colors.js";
 import { GRID } from "./textures.js";
 
+/* 面の 向きごとの 明るさ（s）。v3.2 で 境目が キツく 見えない ように 差を 小さく した。
+   もとの 値（v3.1）：横 0.82／上 1.0／下 0.55／奥 0.7。もどす 時は SOFT_SHADE を false に */
+const SOFT_SHADE = true;
+const SH = SOFT_SHADE ? { x: 0.9, top: 1.0, bottom: 0.72, z: 0.82 } : { x: 0.82, top: 1.0, bottom: 0.55, z: 0.7 };
 const FACES = [
-  { d: [1, 0, 0], c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], s: 0.82, k: "side" },
-  { d: [-1, 0, 0], c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], s: 0.82, k: "side" },
-  { d: [0, 1, 0], c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], s: 1.0, k: "top" },
-  { d: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], s: 0.55, k: "bottom" },
-  { d: [0, 0, 1], c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], s: 0.7, k: "side2" },
-  { d: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], s: 0.7, k: "side2" },
+  { d: [1, 0, 0], c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], s: SH.x, k: "side" },
+  { d: [-1, 0, 0], c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], s: SH.x, k: "side" },
+  { d: [0, 1, 0], c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], s: SH.top, k: "top" },
+  { d: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], s: SH.bottom, k: "bottom" },
+  { d: [0, 0, 1], c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], s: SH.z, k: "side2" },
+  { d: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], s: SH.z, k: "side2" },
 ];
 const A = 0.14, Z = 0.86;
 const CROSS = [
@@ -33,13 +37,14 @@ const TINT = COLORS.map((c) => { const k = new THREE.Color(c.hex); return [k.r, 
 
 class Buf {
   constructor() { this.p = []; this.c = []; this.u = []; this.l = []; this.i = []; this.n = 0; }
-  quad(x, y, z, corners, s, tile, topY, tint, sky, lamp) {
+  quad(x, y, z, corners, s, tile, topY, tint, sky, lamp, uvs) {
     const tu = tile % GRID, tv = Math.floor(tile / GRID);
     for (let k = 0; k < 4; k++) {
-      const c = corners[k];
-      this.p.push(x + c[0], y + (c[1] ? topY : 0), z + c[2]);
+      const c = corners[k], uv = uvs ? uvs[k] : UV[k];
+      this.p.push(x + c[0], y + (c[1] ? c[1] * topY : 0), z + c[2]);
       this.c.push(s * tint[0], s * tint[1], s * tint[2]);
-      this.u.push((tu + (UV[k][0] ? 1 - E : E)) / GRID, 1 - (tv + (UV[k][1] ? E : 1 - E)) / GRID);
+      const uu = Math.min(1 - E, Math.max(E, uv[0])), vv = Math.min(1 - E, Math.max(E, uv[1]));
+      this.u.push((tu + uu) / GRID, 1 - (tv + 1 - vv) / GRID);
       this.l.push(sky, lamp);
     }
     const n = this.n;
@@ -59,6 +64,21 @@ class Buf {
   }
 }
 
+/* マス いっぱいでは ない 形（とびら・はしご）。6面を 箱の 大きさで 作り、絵は 面の 大きさに 合わせて 切りとる。
+   マスの はしに ある 面だけ、となりが つまって いたら 作らない */
+function boxBlock(world, buf, x, y, z, def, glow, lamps) {
+  const b = def.box, lo = [b[0], b[1], b[2]], hi = [b[3], b[4], b[5]];
+  const sky = world.skyAt(x, y, z), lamp = Math.max(glow, lamps.length ? world.lampAt(x + 0.5, y + 0.5, z + 0.5, lamps) : 0);
+  for (const f of FACES) {
+    const ax = f.d[0] ? 0 : f.d[1] ? 1 : 2, pos = f.d[ax] > 0;
+    if ((pos ? hi[ax] >= 1 : lo[ax] <= 0) && isOpaque(world.get(x + f.d[0], y + f.d[1], z + f.d[2]))) continue;
+    const cs = f.c.map((c) => [c[0] ? hi[0] : lo[0], c[1] ? hi[1] : lo[1], c[2] ? hi[2] : lo[2]]);
+    // 絵の 座標：x向きの 面は (z, y)、y向きは (x, z)、z向きは (x, y)
+    const uvs = cs.map((c) => (ax === 0 ? [f.d[0] > 0 ? 1 - c[2] : c[2], c[1]] : ax === 1 ? [c[0], f.d[1] > 0 ? 1 - c[2] : c[2]] : [f.d[2] > 0 ? c[0] : 1 - c[0], c[1]]));
+    buf.quad(x, y, z, cs.map((c) => [c[0], c[1] || 0, c[2]]), f.s, def[f.k] !== undefined ? def[f.k] : def.side, 1, WHITE, sky, lamp, uvs);
+  }
+}
+
 export function buildChunk(world, cx, cz) {
   const S = WORLD.chunk, x0 = cx * S, z0 = cz * S;
   const solidBuf = new Buf(), waterBuf = new Buf();
@@ -70,6 +90,7 @@ export function buildChunk(world, cx, cz) {
     const def = BLOCKS[id];
     if (!def) continue;
     const glow = def.glow || 0;
+    if (def.box) { boxBlock(world, solidBuf, x, y, z, def, glow, lamps); continue; }
     if (def.cross) {
       const sky = world.skyAt(x, y, z), lamp = Math.max(glow, lamps.length ? world.lampAt(x + 0.5, y + 0.5, z + 0.5, lamps) : 0);
       for (const q of CROSS) solidBuf.quad(x, y, z, q, 1, def.side, id === B.FLOWER ? 0.9 : 1, WHITE, sky, lamp);

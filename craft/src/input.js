@@ -5,6 +5,7 @@
      - 右半分を スワイプ → 見まわす
      - パッドの 指を おいた まま、べつの 指は どこを スワイプしても 見まわし
      - ボタンの 上では パッドは 出ない
+     - 画面を ちょんと タップ（動かさず すぐ はなす）→ そこに とびらが あれば あけしめ（v3.2）
    パソコン：
      - WASD／矢印＝歩く、スペース＝ジャンプ（クリエイティブは 2回 すばやく おすと 空を とぶ）
      - マウスドラッグ＝見まわす、左クリック＝たたく、右クリック＝おく／たべる／えさ
@@ -109,13 +110,13 @@ export class Input {
     e.preventDefault();
     const wantPad = !this.pad && (this.look || e.clientX < innerWidth * 0.5);
     if (wantPad) {
-      this.pad = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      this.pad = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now() };
       const p = this.els.pad;
       p.style.left = e.clientX + "px"; p.style.top = e.clientY + "px";
       p.classList.add("show");
       this.els.knob.style.transform = "translate(-50%,-50%)";
     } else if (!this.look) {
-      this.look = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      this.look = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now() };
     }
   }
 
@@ -159,8 +160,12 @@ export class Input {
       }
       return;
     }
-    if (this.pad && e.pointerId === this.pad.id) this.endPad();
-    if (this.look && e.pointerId === this.look.id) this.look = null;
+    // ちょんと タップ：動いた 量が 小さく、0.35秒 以内に はなした
+    const tapOf = (q) => q && e.type === "pointerup" && Math.hypot(e.clientX - q.x0, e.clientY - q.y0) < 12 && performance.now() - q.t < 350;
+    let tap = false;
+    if (this.pad && e.pointerId === this.pad.id) { tap = tapOf(this.pad); this.endPad(); }
+    if (this.look && e.pointerId === this.look.id) { tap = tapOf(this.look); this.look = null; }
+    if (tap && this.enabled && this.h.tap) this.h.tap(e.clientX, e.clientY);
   }
 
   moveVec() {

@@ -28,7 +28,7 @@ export class Drops {
   /* 見た目の 部品（ブロックは 小さな 立方体、それ以外は いつも こちらを 向く 絵） */
   part(look) {
     const def = BLOCKS[look];
-    if (def && !def.cross) {
+    if (def && !def.cross && !def.flat) {
       if (!this.geos.has(look)) {
         const s = DROP.size, geo = new THREE.BoxGeometry(s, s, s);
         const uv = geo.attributes.uv, col = new Float32Array(uv.count * 3);

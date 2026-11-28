@@ -6,7 +6,7 @@
    ========================================================= */
 import * as THREE from "three";
 import { VERSION, WORLD, RENDER, PLAYER, XP, CAM, DAY_LEN, NIGHT, MOB, AUTOSAVE_SEC, DROP } from "./config.js";
-import { B, BLOCKS, isTarget, isSolid } from "./blocks.js";
+import { B, BLOCKS, isTarget, isSolid, isDoor, isClimb } from "./blocks.js";
 import { I, ITEMS, itemName, isPlaceable, FOOD, HOTBAR_N, INV_N, ALL_ITEMS, START_INV, TOOL_KEYS, TIER_SHORT, toolName, hitsNeeded, dropOf, POWER, RECIPES, matchRecipe, layoutRecipe } from "./items.js";
 import { COLORS, COLOR_INDEX, START_COLORS, nextColor } from "./colors.js";
 import { makeAtlas, tileIcon, makeCracks, drawIcon } from "./textures.js";
@@ -332,9 +332,14 @@ function refreshSelName() {
   $("selName").textContent = s ? itemName(s.id) + (s.id === B.COLOR ? "（" + COLORS[g.colorSel].name + "）" : "") : "";
 }
 /* 「おく」ボタンの 表示：食べ物を 持って いる 時は「たべる」 */
+let useSig = "";
 function refreshUse() {
-  const s = selItem(), food = s && FOOD[s.id];
-  $("useIc").textContent = food ? "🍴" : "🧱"; $("useLab").textContent = food ? "たべる" : "おく";
+  const s = selItem(), food = s && FOOD[s.id], t = g.target;
+  const [ic, lab] = t && isDoor(t.id) ? ["🚪", BLOCKS[t.id].open ? "しめる" : "あける"]
+    : food ? ["🍴", "たべる"] : s && s.id === I.BUCKET ? ["🪣", "くむ"] : s && s.id === I.WATER_BUCKET ? ["💧", "まく"] : ["🧱", "おく"];
+  if (useSig === ic + lab) return;
+  useSig = ic + lab;
+  $("useIc").textContent = ic; $("useLab").textContent = lab;
 }
 function refreshColorStrip() {
   const box = $("colorStrip"), s = selItem();
@@ -521,17 +526,79 @@ function hit() {
   sfx.break(); refreshHotbar(); updateTarget();
   return "broke";
 }
-/* 「おく」ボタン：食べ物なら 食べる（動物の そばなら 餌）、ブロックなら 置く */
+/* 「おく」ボタン：とびらを ねらって いたら あけしめ。食べ物なら 食べる（動物の そばなら 餌）、
+   バケツなら 水を くむ／まく、ブロックなら 置く */
 function use() {
   if (!g.playing || g.paused || g.sleeping) return false;
+  if (g.target && isDoor(g.target.id)) return toggleDoor(g.target);
   const s = selItem();
   if (s) {
     const fed = mobs.feed(s.id);
     if (fed && !fed.wrong) { if (!creative()) takeFromSlot(g.sel); refreshHotbar(); touchSave(); return true; }
     if (FOOD[s.id]) return eat(g.sel);
+    if (s.id === I.BUCKET) return scoopWater();
+    if (s.id === I.WATER_BUCKET) return pourWater();
     if (fed && fed.wrong && !g.target) { toast(fed.wrong.name + "は " + fed.wrong.def.foodName + "が すき"); return false; }
   }
   return placeBlock();
+}
+
+/* ---------- とびら（v3.2）：あけしめ。あいて いる 間は 通りぬけられる ---------- */
+function toggleDoor(t) {
+  const def = BLOCKS[t.id], next = def.toggle;
+  if (BLOCKS[next].solid && g.player.overlapsCell(t.x, t.y, t.z)) { g.lastNo = "door-norun"; toast("のるんが じゃまで しめられないよ"); sfx.no(); return false; }
+  setBlock(t.x, t.y, t.z, next);
+  g.counters.doors = (g.counters.doors || 0) + 1;
+  sfx.door(!!BLOCKS[next].open); swingT = 1; updateTarget();
+  return true;
+}
+/* 画面を タップした 所に とびらが あれば あけしめ（タッチ）。ねらいは タップした 場所 */
+function tapAt(cx, cy) {
+  if (!g.playing || g.paused || g.sleeping) return false;
+  ray.setFromCamera(new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1), camera);
+  const o = ray.ray.origin, d = ray.ray.direction;
+  const h = raycast(g.world, o.x, o.y, o.z, d.x, d.y, d.z, g.camDist + PLAYER.reach + 2, isTarget);
+  if (!h || !isDoor(h.id) || !inReach(h)) return false;
+  return toggleDoor(h);
+}
+/* その マスが のるんの 手の とどく 所か */
+function inReach(h) {
+  const p = g.player, cx = p.x, cy = p.y + p.h / 2, cz = p.z;
+  const qx = clamp(cx, h.x, h.x + 1), qy = clamp(cy, h.y, h.y + 1), qz = clamp(cz, h.z, h.z + 1);
+  return Math.hypot(qx - cx, qy - cy, qz - cz) <= PLAYER.reach;
+}
+
+/* ---------- バケツ（v3.2）：水を くむ／まく ---------- */
+/* えらんで いる マスの 物を 1こ べつの 物に かえる（同じ マスが 空けば そこに、だめなら かばん、いっぱいなら 足もとに） */
+function swapSel(newId) {
+  takeFromSlot(g.sel);
+  if (!g.inv[g.sel]) g.inv[g.sel] = { id: newId, n: 1 };
+  else if (invAdd(newId, 1)) { const p = g.player; drops.spawn(newId, 1, p.x, p.y + 0.5, p.z, { vx: 0, vy: 1, vz: 0 }); }
+  refreshHotbar(); touchSave();
+}
+function scoopWater() {
+  ray.setFromCamera(aimVec(), camera);
+  const o = ray.ray.origin, d = ray.ray.direction;
+  const h = raycast(g.world, o.x, o.y, o.z, d.x, d.y, d.z, g.camDist + PLAYER.reach + 2, (id) => id === B.WATER || isTarget(id));
+  if (!h || h.id !== B.WATER || !inReach(h)) { g.lastNo = "nowater"; toast("みずを ねらって「くむ」を おしてね"); sfx.no(); return false; }
+  setBlock(h.x, h.y, h.z, B.AIR);
+  swapSel(I.WATER_BUCKET);                         // クリエイティブでも 入れかわる（からに もどすには まく）
+  g.counters.scoop = (g.counters.scoop || 0) + 1;
+  sfx.splash(); toast("みずを くんだよ"); updateTarget(); scanNear();
+  return true;
+}
+function pourWater() {
+  const t = g.target;
+  if (!t) { g.lastNo = "none"; toast("みずを おく ばしょを ねらってね"); sfx.no(); return false; }
+  const onFlower = t.id === B.FLOWER;
+  const x = onFlower ? t.x : t.x + t.nx, y = onFlower ? t.y : t.y + t.ny, z = onFlower ? t.z : t.z + t.nz;
+  const cur = g.world.get(x, y, z);
+  if (!g.world.inside(x, y, z) || (cur !== B.AIR && cur !== B.FLOWER)) { g.lastNo = cur === B.WATER ? "haswater" : "filled"; toast(cur === B.WATER ? "そこには もう みずが あるよ" : "そこには おけないよ"); sfx.no(); return false; }
+  setBlock(x, y, z, B.WATER);
+  if (!creative()) swapSel(I.BUCKET);               // クリエイティブは みずいりの まま（何回でも まける）
+  g.counters.pour = (g.counters.pour || 0) + 1;
+  sfx.splash(); toast("みずを おいたよ"); updateTarget(); scanNear();
+  return true;
 }
 function eat(slot) {
   const s = g.inv[slot];
@@ -574,19 +641,38 @@ function placeBlock() {
   const cur = g.world.get(x, y, z);
   if (cur !== B.AIR && cur !== B.WATER && cur !== B.FLOWER) { g.lastNo = "filled"; return false; }
   if (cur === B.FLOWER && s.id === B.FLOWER) { g.lastNo = "filled"; return false; }
+  const placeId = orientId(s.id, t);
+  if (!placeId) { g.lastNo = "ladder-wall"; toast("はしごは かべの よこに つけてね"); sfx.no(); return false; }
   const p = g.player;
-  if (BLOCKS[s.id].solid && p.overlapsCell(x, y, z)) {
+  if (BLOCKS[placeId].solid && p.overlapsCell(x, y, z)) {
     const r = roomFor(x, y, z);
     if (!r) { g.lastNo = "norun"; toast("のるんが じゃまで おけないよ"); sfx.no(); return false; }
     if (r.kind === "up") { p.stepVis -= r.y - p.y; p.y = r.y; if (p.vy < 0) p.vy = 0; p.onGround = true; }
     else { p.x = r.x; p.z = r.z; }
     g.lastPlace = r.kind;
   }
-  setBlock(x, y, z, s.id === B.COLOR ? B.COLOR + g.colorSel : s.id);
+  setBlock(x, y, z, placeId);
   if (!creative()) takeFromSlot(g.sel);           // クリエイティブは へらない
   g.counters.placed++;
   sfx.place(); refreshHotbar(); updateTarget(); scanNear();
   return true;
+}
+
+/* 置く ブロックの 番号（いろブロックの 色・とびらと はしごの 向き）。置けない 時は 0 */
+function orientId(id, t) {
+  if (id === B.COLOR) return B.COLOR + g.colorSel;
+  if (id === B.DOOR) {
+    // のるんの 向いて いる 方向に 通れる 向きに 立てる（板は 見て いる 向きと 直角）
+    const fx = Math.sin(g.yaw), fz = Math.cos(g.yaw);
+    return Math.abs(fx) > Math.abs(fz) ? B.DOOR_Z : B.DOOR;
+  }
+  if (id === B.LADDER) {
+    if (isClimb(t.id)) return t.id;                 // はしごに はしごを つなげる（上・下・となり）：同じ 向き
+    if (t.nx === 1) return B.LADDER; if (t.nx === -1) return B.LADDER_XP;
+    if (t.nz === 1) return B.LADDER_ZN; if (t.nz === -1) return B.LADDER_ZP;
+    return 0;                                        // 床や 天井には つけない
+  }
+  return id;
 }
 
 /* ---------- もちもの画面 と マス目クラフト ---------- */
@@ -875,7 +961,7 @@ $("btnArt").addEventListener("click", openArt);
 /* ---------- 操作 ---------- */
 let hintDone = false;
 const input = new Input(canvas, els, {
-  hit, use, context, jumpPress,
+  hit, use, context, jumpPress, tap: tapAt,
   select: (i) => selectSlot(i),
   cycle: (d) => selectSlot(g.sel + d),
   bag: openBag, paint: openArt, view: toggleView,
@@ -921,10 +1007,13 @@ function updateCamera(dt) {
 }
 
 const aim = new THREE.Vector2();
+function aimVec() {
+  if (input.touchMode || !input.mouse.inside || g.view === "first") aim.set(0, 0); else aim.set(input.mouse.x, input.mouse.y);
+  return aim;
+}
 function updateTarget() {
   const p = g.player;
-  if (input.touchMode || !input.mouse.inside || g.view === "first") aim.set(0, 0); else aim.set(input.mouse.x, input.mouse.y);
-  ray.setFromCamera(aim, camera);
+  ray.setFromCamera(aimVec(), camera);
   const o = ray.ray.origin, d = ray.ray.direction;
   const hitB = raycast(g.world, o.x, o.y, o.z, d.x, d.y, d.z, g.camDist + PLAYER.reach + 2, isTarget);
   let ok = null;
@@ -934,6 +1023,7 @@ function updateTarget() {
     if (Math.hypot(qx - cx, qy - cy, qz - cz) <= PLAYER.reach) ok = hitB;
   }
   g.target = ok;
+  refreshUse();
   hl.visible = !!ok;
   if (ok) hl.position.set(ok.x + 0.5, ok.y + 0.5, ok.z + 0.5);
   const dg = g.dig;
@@ -1316,6 +1406,7 @@ async function boot() {
   if (DEBUG && QS.get("share")) Share.setDbUrl(QS.get("share"));
   buildHotbar();
   g.player = new Player(null);
+  g.player.climber = true;                       // はしごを のぼれるのは のるんだけ
   const norun = await loadNorun();
   g.norun = norun;
   scene.add(norun.group);

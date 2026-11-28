@@ -5,14 +5,17 @@
    ========================================================= */
 import { B, BLOCKS, isColorBlock } from "./blocks.js";
 
-export const I = { STICK: 100, FISH: 101, BERRY: 102, COOKIE: 103 };
+export const I = { STICK: 100, FISH: 101, BERRY: 102, COOKIE: 103, BUCKET: 104, WATER_BUCKET: 105 };
 export const ITEMS = {
   [I.STICK]: { name: "ぼう", icon: "stick" },
   [I.FISH]: { name: "さかな", icon: "fish" },
   [I.BERRY]: { name: "きのみ", icon: "berry" },
   [I.COOKIE]: { name: "ほしクッキー", icon: "cookie" },
+  // v3.2：バケツ。からの バケツで 水を くむ → みずいり バケツで 好きな 所に 水を おく
+  [I.BUCKET]: { name: "バケツ", icon: "bucket" },
+  [I.WATER_BUCKET]: { name: "みずいり バケツ", icon: "bucketWater" },
 };
-export const isItem = (id) => !!ITEMS[id] || (!!BLOCKS[id] && (id < B.COLOR || id === B.COLOR) && id !== B.WATER && id !== B.ROCK);
+export const isItem = (id) => !!ITEMS[id] || (!!BLOCKS[id] && (id < B.COLOR || id === B.COLOR) && id !== B.WATER && id !== B.ROCK && (!BLOCKS[id].drop || BLOCKS[id].drop === id));
 export const itemName = (id) => (ITEMS[id] ? ITEMS[id].name : BLOCKS[id] ? BLOCKS[id].name : "?");
 export const isPlaceable = (id) => !!BLOCKS[id];
 
@@ -27,7 +30,8 @@ export const INV_N = 36;
 export const ALL_ITEMS = [
   B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAF, B.PLANK, B.GLASS, B.BRICK,
   B.SNOW, B.ICE, B.COAL, B.STAR, B.LAMP, B.SNOWMAN, B.BENCH, B.BED, B.FLOWER, B.COLOR,
-  I.STICK, I.FISH, I.BERRY, I.COOKIE,
+  B.DOOR, B.LADDER,
+  I.STICK, I.FISH, I.BERRY, I.COOKIE, I.BUCKET, I.WATER_BUCKET,
 ];
 
 /* さいしょの 持ち物 */
@@ -55,11 +59,12 @@ export const HARD = {
   [B.STONE]: H("rock", [6, 3, 2, 2]), [B.ICE]: H("rock", [4, 3, 2, 2]), [B.BRICK]: H("rock", [8, 4, 3, 2]),
   [B.COAL]: H("rock", [7, 4, 3, 2]), [B.STAR]: H("rock", [12, 8, 4, 2]),
   [B.COLOR]: H(null, [3, 3, 3, 3]),
+  [B.DOOR]: H("wood", [3, 2, 2, 2]), [B.LADDER]: H("wood", [2, 2, 2, 2]),
 };
 export function hitsNeeded(blockId, held, tools) {
   const def = BLOCKS[blockId];
   if (!def || !def.breakable) return 0;
-  const h = HARD[isColorBlock(blockId) ? B.COLOR : blockId];
+  const h = HARD[isColorBlock(blockId) ? B.COLOR : def.drop || blockId];
   if (!h) return 3;
   const t = TOOLS[held];
   const tier = t && t.cls && t.cls === h.cls ? Math.max(0, Math.min(TIER_MAX, tools[held] | 0)) : 0;
@@ -69,6 +74,7 @@ export function hitsNeeded(blockId, held, tools) {
 export function dropOf(blockId) {
   if (isColorBlock(blockId)) return B.COLOR;
   if (blockId === B.FLOWER) return 0;
+  if (BLOCKS[blockId] && BLOCKS[blockId].drop) return BLOCKS[blockId].drop;   // とびら・はしごは 向きに かかわらず 1種類
   return blockId;
 }
 
@@ -102,6 +108,10 @@ export const RECIPES = [
   { id: "color", name: "いろブロック", grid: ["T"], key: { T: B.STONE }, out: { item: B.COLOR, n: 4 } },
   { id: "glass", name: "ガラス", grid: ["N", "K"], key: { N: B.SAND, K: B.COAL }, out: { item: B.GLASS, n: 2 } },
   { id: "brick", name: "れんが", grid: ["D", "K"], key: { D: B.DIRT, K: B.COAL }, out: { item: B.BRICK, n: 2 } },
+  // v3.2：家づくり
+  { id: "door", name: "とびら", grid: ["PP", "PP", "PP"], key: { P: B.PLANK }, out: { item: B.DOOR, n: 2 } },
+  { id: "ladder", name: "はしご", grid: ["S.S", "SSS", "S.S"], key: { S: I.STICK }, out: { item: B.LADDER, n: 3 } },
+  { id: "bucket", name: "バケツ", grid: ["M.M", ".M."], key: { M: B.STONE }, out: { item: I.BUCKET, n: 1 } },
 ];
 for (const r of RECIPES) {
   r.rows = r.grid.length; r.cols = Math.max(...r.grid.map((s) => s.length));

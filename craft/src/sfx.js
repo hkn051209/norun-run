@@ -43,5 +43,6 @@ export const sfx = {
   toss: () => tone("sine", 420, 260, 0.09, 0.08),                   // すてる
   splash:() => tone("sine", 700, 250, 0.18, 0.08),
   bite: () => { tone("square", 880, 880, 0.06, 0.1); tone("square", 880, 880, 0.06, 0.1, 0.1); },
+  door: (open) => { tone("triangle", open ? 300 : 240, open ? 420 : 160, 0.1, 0.16); tone("square", 140, 90, 0.05, 0.04, 0.06); },   // とびら（v3.2）
   sleep: () => [659, 523, 392].forEach((f, i) => tone("sine", f, f, 0.3, 0.1, i * 0.25)),
 };
