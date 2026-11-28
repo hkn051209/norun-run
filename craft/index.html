@@ -121,7 +121,8 @@
 
   .ov { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(20,30,60,.55); touch-action: auto; z-index: 20; }
   .ov.show { display: flex; }
-  .panel { width: min(460px, 94vw); max-height: 94vh; overflow: auto; padding: 14px; border-radius: 22px; background: #fffdf6; color: var(--ink); text-align: center; touch-action: pan-y; }
+  .panel { width: min(460px, 94vw); max-height: 94vh; max-height: calc(100dvh - 12px - var(--sat) - var(--sab)); overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    padding: 14px; border-radius: 22px; background: #fffdf6; color: var(--ink); text-align: center; touch-action: pan-y; }
   .panel h1 { margin: 0 0 8px; font-size: 20px; }
   .mbtn { display: block; width: 100%; margin: 7px 0; padding: 10px; border: 0; border-radius: 14px; background: #ffd84a; color: var(--ink);
     font-size: 16px; font-weight: 800; box-shadow: 0 3px 0 rgba(0,0,0,.15); }
@@ -177,6 +178,30 @@
   .arow { display: flex; gap: 5px; justify-content: center; align-items: center; margin: 6px 0; flex-wrap: wrap; }
   #artWidths i { display: inline-block; border-radius: 50%; background: var(--ink); vertical-align: middle; }
 
+  /* 横画面（高さが ひくい 画面）v3.2：開いた 画面が 下まで 見える ように
+     - パネルの 高さは 見えて いる 画面の 高さ（dvh）まで。はみ出す 分は パネルの 中で スクロール
+     - もちもの・おえかきは 左右 2列に ならべて 高さを 半分に。マスの 大きさは 画面の 高さからも 決める
+     - ボタンや 見出しを 少し 小さく */
+  @media (orientation: landscape) and (max-height: 600px) {
+    :root { --cell: clamp(24px, min(calc((min(880px, 94vw) / 2 - 44px) / 9 - 3px), calc((100dvh - 150px) / 6.4)), 42px); }
+    .ov { padding: calc(4px + var(--sat)) calc(6px + var(--sar)) calc(4px + var(--sab)) calc(6px + var(--sal)); }
+    .panel { padding: 8px 10px; border-radius: 16px; max-height: calc(100dvh - 8px - var(--sat) - var(--sab)); }
+    .panel h1 { font-size: 17px; margin-bottom: 4px; }
+    .mbtn { margin: 4px 0; padding: 7px; font-size: 15px; }
+    .msg { margin: 3px 0 1px; }
+    .sect { margin: 4px 0 2px; }
+    .panel.wide { width: min(880px, 96vw); display: grid; gap: 4px 14px; align-items: start; }
+    #bag .panel.wide { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    #bag #book { grid-template-columns: repeat(auto-fill, var(--cell)); }
+    #art .panel.wide { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "d a" "d b"; }
+    #art .pcolA { grid-area: a; } #art .pcolB { grid-area: b; } #artDraw { grid-area: d; align-self: center; }
+    #artCv { width: min(calc(100dvh - 40px), 300px, 44vw); height: min(calc(100dvh - 40px), 300px, 44vw); }
+    #artSlots { margin-bottom: 2px; } .aslot { width: 50px; height: 52px; } .aslot img { left: 4px; top: 2px; width: 36px; height: 36px; } .aslot .plus { top: 4px; }
+    #artTabs { margin-bottom: 4px; } #artTabs button { padding: 5px 1px; }
+    #artPal { margin: 3px 0 1px; gap: 3px; } #artPal .sw { width: 25px; height: 25px; border-width: 2px; font-size: 11px; }
+    #art .arow { margin: 3px 0; gap: 4px; } #art .abtn { padding: 6px 8px; }
+    #artSave { padding: 6px; margin: 3px 0; }
+  }
   @media (max-height: 430px) { :root { --jump: 68px; --act: 52px; --slot: min(38px, calc((100vw - 16px) / 9 - 2px)); } #btns { gap: 5px; } .tbtn { width: 40px; height: 40px; } #hint { top: 52px; } }
   @media (max-width: 420px) { .tbtn { width: 40px; height: 40px; font-size: 17px; } #clock { font-size: 15px; } #topL, #topR { gap: 3px; } }
 </style>
@@ -266,13 +291,14 @@
     </div>
     <div id="menuMsg" class="msg"></div>
     <button id="mTitle" class="mbtn sub">🏠 データを えらびなおす</button>
-    <p class="help">・せかいは じどうで ほぞん されるよ。<br>・「もちもの」で マスに ざいりょうを ならべると ものが つくれる。📖 レシピを えらぶと かってに ならぶよ。<br>・たべものを もって「おく」ボタンで たべる。どうぶつの そばなら えさに なるよ。<br>・コードの よみこみ・あいことばの うけとりは、データを えらぶ がめんの「⋯」から。</p>
+    <p class="help">・せかいは じどうで ほぞん されるよ。<br>・「もちもの」で マスに ざいりょうを ならべると ものが つくれる。📖 レシピを えらぶと かってに ならぶよ。<br>・たべものを もって「おく」ボタンで たべる。どうぶつの そばなら えさに なるよ。<br>・とびらは ねらって「おく」か、がめんの とびらを タップで あけしめ。はしごは かべに つけて のぼる。バケツで みずを くむ・まく。<br>・コードの よみこみ・あいことばの うけとりは、データを えらぶ がめんの「⋯」から。</p>
   </div>
 </div>
 
 <!-- もちもの と マス目クラフト -->
 <div id="bag" class="ov">
-  <div class="panel">
+  <div class="panel wide">
+   <div class="pcol pcolA">
     <h1>🎒 もちもの と つくる</h1>
     <div id="craftRow">
       <div id="cgrid" class="cgridbox"></div>
@@ -283,20 +309,26 @@
     <div id="bagMsg" class="msg"></div>
     <div id="book"></div>
     <div class="arow"><button id="eatBtn" class="abtn" style="display:none;background:#ffe2a8">🍴 たべる</button><button id="toss1" class="abtn toss" style="display:none" aria-label="1こ すてる（ながおしで つづけて すてる）">⬇ 1こ すてる</button><button id="tossAll" class="abtn toss" style="display:none" aria-label="ぜんぶ すてる">⬇ ぜんぶ すてる</button></div>
+   </div>
+   <div class="pcol pcolB">
     <div class="sect">かばん</div><div id="pack"></div>
     <div class="sect">ホットバー（したに ならぶ ぶん）</div><div id="hot2"></div>
     <div id="creativeBox"><div class="sect">ぜんぶの そざい（クリエイティブ：おすと かばんに はいる）</div><div id="allItems"></div></div>
     <button id="bagClose" class="mbtn back">とじる</button>
+   </div>
   </div>
 </div>
 
 <!-- おえかき ＋ ぼうしの 色 -->
 <div id="art" class="ov">
-  <div class="panel">
+  <div class="panel wide">
+   <div class="pcol pcolA">
     <div id="artTabs"><button data-kind="weapon">⚔ ぶき</button><button data-kind="pet">🐾 ペット</button><button data-kind="tool">⛏ どうぐ</button><button data-kind="hat">🎩 ぼうし</button></div>
     <div id="artSlots"></div>
     <div id="artHint" class="msg"></div>
+   </div>
     <div id="artDraw"><canvas id="artCv"></canvas></div>
+   <div class="pcol pcolB">
     <div id="artPal"></div>
     <div id="artColorName"></div>
     <div class="arow" id="artToolsRow">
@@ -307,6 +339,7 @@
     </div>
     <button id="artSave" class="mbtn">ほぞん して もつ</button>
     <div class="arow"><button id="artOff" class="abtn">はずす</button><button id="artClose" class="abtn" style="background:#c9f0c0">とじる</button></div>
+   </div>
   </div>
 </div>
 
