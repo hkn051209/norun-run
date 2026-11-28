@@ -64,17 +64,23 @@ class Buf {
   }
 }
 
-/* マス いっぱいでは ない 形（とびら・はしご）。6面を 箱の 大きさで 作り、絵は 面の 大きさに 合わせて 切りとる。
+/* マス いっぱいでは ない 形（とびら・はしご・かいだん・やね・たいまつ）。6面を 箱の 大きさで 作り、絵は 面の 大きさに 合わせて 切りとる。
    マスの はしに ある 面だけ、となりが つまって いたら 作らない */
 function boxBlock(world, buf, x, y, z, def, glow, lamps) {
-  const b = def.box, lo = [b[0], b[1], b[2]], hi = [b[3], b[4], b[5]];
-  const sky = world.skyAt(x, y, z), lamp = Math.max(glow, lamps.length ? world.lampAt(x + 0.5, y + 0.5, z + 0.5, lamps) : 0);
+  // かいだん・やね（v3.3）は 2つの 箱。面の 明るさは 上の マスから もらう（下半分の 板の 上も 暗く ならない ように）
+  const sky = def.boxes ? Math.max(world.skyAt(x, y, z), world.skyAt(x, y + 1, z)) : world.skyAt(x, y, z);
+  const lamp = Math.max(glow, lamps.length ? world.lampAt(x + 0.5, y + 0.5, z + 0.5, lamps) : 0);
+  for (const b of def.boxes || [def.box]) oneBox(world, buf, x, y, z, def, b, sky, lamp);
+}
+function oneBox(world, buf, x, y, z, def, b, sky, lamp) {
+  const lo = [b[0], b[1], b[2]], hi = [b[3], b[4], b[5]], off = def.uvOff || [0, 0, 0];
   for (const f of FACES) {
     const ax = f.d[0] ? 0 : f.d[1] ? 1 : 2, pos = f.d[ax] > 0;
     if ((pos ? hi[ax] >= 1 : lo[ax] <= 0) && isOpaque(world.get(x + f.d[0], y + f.d[1], z + f.d[2]))) continue;
     const cs = f.c.map((c) => [c[0] ? hi[0] : lo[0], c[1] ? hi[1] : lo[1], c[2] ? hi[2] : lo[2]]);
     // 絵の 座標：x向きの 面は (z, y)、y向きは (x, z)、z向きは (x, y)
-    const uvs = cs.map((c) => (ax === 0 ? [f.d[0] > 0 ? 1 - c[2] : c[2], c[1]] : ax === 1 ? [c[0], f.d[1] > 0 ? 1 - c[2] : c[2]] : [f.d[2] > 0 ? c[0] : 1 - c[0], c[1]]));
+    // uvOff：かべの たいまつは 絵を ずらして 床の たいまつと 同じ 所を 使う（v3.3）
+    const uvs = cs.map((q) => [q[0] - off[0], q[1] - off[1], q[2] - off[2]]).map((c) => (ax === 0 ? [f.d[0] > 0 ? 1 - c[2] : c[2], c[1]] : ax === 1 ? [c[0], f.d[1] > 0 ? 1 - c[2] : c[2]] : [f.d[2] > 0 ? c[0] : 1 - c[0], c[1]]));
     buf.quad(x, y, z, cs.map((c) => [c[0], c[1] || 0, c[2]]), f.s, def[f.k] !== undefined ? def[f.k] : def.side, 1, WHITE, sky, lamp, uvs);
   }
 }
@@ -90,7 +96,7 @@ export function buildChunk(world, cx, cz) {
     const def = BLOCKS[id];
     if (!def) continue;
     const glow = def.glow || 0;
-    if (def.box) { boxBlock(world, solidBuf, x, y, z, def, glow, lamps); continue; }
+    if (def.box || def.boxes) { boxBlock(world, solidBuf, x, y, z, def, glow, lamps); continue; }
     if (def.cross) {
       const sky = world.skyAt(x, y, z), lamp = Math.max(glow, lamps.length ? world.lampAt(x + 0.5, y + 0.5, z + 0.5, lamps) : 0);
       for (const q of CROSS) solidBuf.quad(x, y, z, q, 1, def.side, id === B.FLOWER ? 0.9 : 1, WHITE, sky, lamp);

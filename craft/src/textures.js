@@ -285,6 +285,26 @@ export function makeAtlas() {
     return shade([214, 168, 116], (edge ? 0.86 : 1) * (0.97 + r() * 0.05));
   });
 
+  // やね（v3.3）：うろこの ように かさなった 屋根がわら。行ごとに 半分 ずらす。雪の 白・水の 青と まざらない 濃さに する
+  const roof = (base) => (x, y, r) => {
+    const row = Math.floor(y / 4), v = y % 4, u = (x + (row % 2 ? 4 : 0)) % 8;
+    if (v === 3) return shade(base, u === 0 || u === 7 ? 0.62 : 0.74);          // 1まいの 下の ふち（かげ）
+    if (u === 0) return shade(base, 0.8);                                          // となりの かわらとの 境目
+    if (v === 0 && u > 1 && u < 6) return shade(base, 1.16);                       // 上の 光
+    return shade(base, 0.97 + r() * 0.06);
+  };
+  paint(img, T.ROOF_RED, 297, roof([214, 104, 96]));
+  paint(img, T.ROOF_BLUE, 298, roof([92, 132, 204]));
+  // たいまつ（v3.3）：まん中 2列（7・8）が 棒。上に ほのお。床の たいまつの 箱（まん中 2/16 × 高さ 10/16）が この 列を 使う
+  paint(img, T.TORCH, 299, (x, y) => {
+    if (y >= 9 && (x === 7 || x === 8)) return x === 7 ? [176, 124, 76] : [134, 90, 54];
+    if (y >= 6 && y <= 8 && (x === 7 || x === 8)) return y === 6 ? [255, 250, 214] : [255, 214, 92];
+    if (y >= 5 && y <= 8 && (x === 6 || x === 9)) return [255, 156, 72];
+    if (y === 5 && (x === 7 || x === 8)) return [255, 250, 214];
+    if (y === 4 && x === 7) return [255, 196, 96];
+    return [0, 0, 0, 0];
+  });
+
   cuteFinish(img);
   ctx.putImageData(img, 0, 0);
   return cv;
@@ -329,6 +349,18 @@ export function tileIcon(atlas, tile, size = 32, tint = null) {
   if (tile === T.GLASS) { ctx.fillStyle = "rgba(190,228,246,.55)"; ctx.fillRect(0, 0, size, size); }
   ctx.drawImage(atlas, (tile % GRID) * TILE, Math.floor(tile / GRID) * TILE, TILE, TILE, 0, 0, size, size);
   if (tint) { ctx.globalCompositeOperation = "multiply"; ctx.fillStyle = tint; ctx.fillRect(0, 0, size, size); }
+  return cv;
+}
+
+/* 持ち物・落ちた 物の ブロックの 絵（v3.3）：かいだん・やねは 段の 形に 切る、たいまつは 大きめの 絵 */
+export function blockIcon(atlas, def, size = 32, tint = null) {
+  if (def.torch) return drawIcon("torch");
+  const cv = tileIcon(atlas, def.icon, size, tint);
+  if (def.stair) {
+    const ctx = cv.getContext("2d"), h = size / 2;
+    ctx.clearRect(0, 0, h, h);                                         // 左上を 切って 段の 形に
+    ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fillRect(0, h, h, Math.max(1, size / 16));   // 段の かど
+  }
   return cv;
 }
 
@@ -413,6 +445,27 @@ export function drawIcon(kind, tier = 1) {
     c.beginPath(); c.ellipse(32, 24, 20, 6, 0, 0, Math.PI * 2); c.fill();
     c.strokeStyle = "#8a96aa"; c.lineWidth = 3; c.stroke();
     if (kind === "bucketWater") { c.fillStyle = "rgba(255,255,255,.8)"; c.beginPath(); c.ellipse(25, 23, 6, 2, 0, 0, Math.PI * 2); c.fill(); }
+  } else if (kind === "hammer") {
+    // ハンマー（v3.3）：太い 柄に 横長の 頭
+    line(14, 54, 36, 24, 9, woodD); line(14, 54, 36, 24, 5, wood);
+    c.save(); c.translate(40, 20); c.rotate(-0.93);
+    c.fillStyle = headD; c.fillRect(-20, -10, 40, 20);
+    c.fillStyle = head; c.fillRect(-16, -6, 32, 12);
+    c.fillStyle = "rgba(255,255,255,.35)"; c.fillRect(-14, -5, 28, 3);
+    c.restore();
+    sparkle();
+  } else if (kind === "brush") {
+    // ふで（v3.3）：柄の 先に ふわふわの 毛。毛先に ピンクの いろ
+    line(12, 56, 36, 30, 7, woodD); line(12, 56, 36, 30, 3.5, wood);
+    c.fillStyle = "#c9d3e2"; c.beginPath(); c.ellipse(38, 28, 6, 5, -0.8, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#fff4e6"; c.beginPath(); c.moveTo(36, 22); c.quadraticCurveTo(52, 4, 58, 8); c.quadraticCurveTo(56, 20, 44, 32); c.closePath(); c.fill();
+    c.fillStyle = "#ff8fc0"; c.beginPath(); c.moveTo(50, 12); c.quadraticCurveTo(55, 6, 58, 8); c.quadraticCurveTo(57, 14, 52, 18); c.closePath(); c.fill();
+  } else if (kind === "torch") {
+    // たいまつ（v3.3）
+    c.fillStyle = "#6e4826"; c.fillRect(27, 26, 10, 34); c.fillStyle = "#9a6a3a"; c.fillRect(29, 26, 5, 34);
+    c.fillStyle = "#ff9c48"; c.beginPath(); c.moveTo(32, 2); c.quadraticCurveTo(46, 16, 42, 26); c.lineTo(22, 26); c.quadraticCurveTo(18, 16, 32, 2); c.fill();
+    c.fillStyle = "#ffd65c"; c.beginPath(); c.moveTo(32, 10); c.quadraticCurveTo(40, 18, 38, 26); c.lineTo(26, 26); c.quadraticCurveTo(24, 18, 32, 10); c.fill();
+    c.fillStyle = "#fffad6"; c.beginPath(); c.ellipse(32, 21, 3.5, 5, 0, 0, Math.PI * 2); c.fill();
   } else if (kind === "hand") {
     c.fillStyle = "#fff"; c.strokeStyle = "#5a4a6a"; c.lineWidth = 3;
     c.beginPath(); c.ellipse(32, 36, 17, 15, 0, 0, Math.PI * 2); c.fill(); c.stroke();

@@ -6,10 +6,10 @@
    ========================================================= */
 import * as THREE from "three";
 import { VERSION, WORLD, RENDER, PLAYER, XP, CAM, DAY_LEN, NIGHT, MOB, AUTOSAVE_SEC, DROP } from "./config.js";
-import { B, BLOCKS, isTarget, isSolid, isDoor, isClimb } from "./blocks.js";
-import { I, ITEMS, itemName, isPlaceable, FOOD, HOTBAR_N, INV_N, ALL_ITEMS, START_INV, TOOL_KEYS, TIER_SHORT, toolName, hitsNeeded, dropOf, POWER, RECIPES, matchRecipe, layoutRecipe } from "./items.js";
+import { B, BLOCKS, isTarget, isSolid, isDoor, isClimb, isStair, isTorch, isColorBlock, lightOf } from "./blocks.js";
+import { I, ITEMS, itemName, isPlaceable, FOOD, HOTBAR_N, INV_N, ALL_ITEMS, START_INV, TOOL_KEYS, TOOLS, TIER_SHORT, toolName, toolTiers, AREA_OK, hitsNeeded, dropOf, POWER, RECIPES, matchRecipe, layoutRecipe } from "./items.js";
 import { COLORS, COLOR_INDEX, START_COLORS, nextColor } from "./colors.js";
-import { makeAtlas, tileIcon, makeCracks, drawIcon } from "./textures.js";
+import { makeAtlas, tileIcon, blockIcon, makeCracks, drawIcon } from "./textures.js";
 import { World, raycast, BIOME, BIOME_NAME } from "./world.js";
 import { buildChunk } from "./mesher.js";
 import { Player } from "./player.js";
@@ -78,7 +78,7 @@ const g = {
   world: null, player: null,
   inv: new Array(INV_N).fill(null),              // 持ち物 36マス（0〜8 が ホットバー）。{ id, n } か null
   sel: 0,                                         // えらんで いる ホットバーの 枠
-  tools: { pick: 0, axe: 0, shovel: 0, rod: 0 }, // 道具の 段階（0＝なし、1＝木、2＝石、3＝ほし）
+  tools: Object.fromEntries(TOOL_KEYS.map((k) => [k, 0])), // 道具の 段階（0＝なし、1＝木、2＝石、3＝ほし）
   held: "hand",
   colors: START_COLORS.slice(), colorSel: COLOR_INDEX.aka, hatColor: null,
   art: Save.emptyArt(), equip: { weapon: -1, pet: -1 },
@@ -161,7 +161,7 @@ function touchSave() { saveSoon = Math.min(saveSoon, 2); }
 function setBlock(x, y, z, id) {
   const old = g.world.get(x, y, z);
   if (!g.world.set(x, y, z, id)) return false;
-  markDirty(x, z, id === B.LAMP || old === B.LAMP);      // あかりは 周りの チャンクも 作り直す
+  markDirty(x, z, !!(lightOf(id) || lightOf(old)));      // あかり（あかりけっしょう・たいまつ）は 周りの チャンクも 作り直す
   if (id !== B.FLOWER && g.world.get(x, y + 1, z) === B.FLOWER) g.world.set(x, y + 1, z, B.AIR);
   touchSave();
   return true;
@@ -263,7 +263,7 @@ const press = (el, fn) => { el.addEventListener("pointerdown", (e) => { e.preven
 
 /* 持ち物の アイコン（ブロックは ドット絵、それ以外は 絵） */
 function iconOf(id) {
-  if (BLOCKS[id]) { const c = tileIcon(atlas, BLOCKS[id].icon, 32, id === B.COLOR ? COLORS[g.colorSel].hex : null); c.className = "px"; return c; }
+  if (BLOCKS[id]) { const c = blockIcon(atlas, BLOCKS[id], 32, id === B.COLOR ? COLORS[g.colorSel].hex : null); c.className = "px"; return c; }
   return drawIcon(ITEMS[id].icon);
 }
 function fillSlot(el, s) {
@@ -274,7 +274,7 @@ function fillSlot(el, s) {
 }
 
 /* ---------- 落ちて いる アイテム（こわした 物・すてた 物）。近づくと 吸いこむ ---------- */
-const drops = new Drops(scene, tex, (look) => (BLOCKS[look] ? tileIcon(atlas, BLOCKS[look].icon, 32) : drawIcon(ITEMS[look].icon)));
+const drops = new Drops(scene, tex, (look) => (BLOCKS[look] ? blockIcon(atlas, BLOCKS[look], 32) : drawIcon(ITEMS[look].icon)));
 let fullToastAt = -1e9, pickSfxAt = -1e9;
 function pickUp(id, n) {
   const left = invAdd(id, n);
@@ -343,7 +343,7 @@ function refreshUse() {
 }
 function refreshColorStrip() {
   const box = $("colorStrip"), s = selItem();
-  const show = !!s && s.id === B.COLOR && g.playing;
+  const show = ((!!s && s.id === B.COLOR) || g.held === "brush") && g.playing;   // ふでを もって いる 間も 色を えらべる（v3.3）
   box.classList.toggle("show", show);
   if (!show) return;
   box.innerHTML = "";
@@ -372,7 +372,7 @@ function refreshTools() {
     const art = h === "weapon" ? g.art.weapons[g.equip.weapon] : g.art.tools[h];
     if (art) { const im = document.createElement("img"); im.src = art.img; im.alt = ""; b.appendChild(im); }
     else b.appendChild(drawIcon(h, g.tools[h] || 1));
-    if (TOOL_KEYS.includes(h) && h !== "rod") { const t = document.createElement("span"); t.className = "tier"; t.textContent = TIER_SHORT[g.tools[h]]; b.appendChild(t); }
+    if (TOOL_KEYS.includes(h) && toolTiers(h) !== 1) { const t = document.createElement("span"); t.className = "tier"; t.textContent = TIER_SHORT[g.tools[h]]; b.appendChild(t); }
     press(b, () => setHeld(h));
     box.appendChild(b);
   }
@@ -381,8 +381,8 @@ function refreshTools() {
 }
 function setHeld(h) {
   if (!heldList().includes(h)) return;
-  g.held = h; g.dig = null; refreshTools(); touchSave();
-  toast(heldName(h) + " を もったよ");
+  g.held = h; g.dig = null; refreshTools(); refreshColorStrip(); touchSave();
+  toast(heldName(h) + " を もったよ" + (TOOLS[h] ? "：" + TOOLS[h].desc : ""));   // 何が できる 道具か（v3.3）
 }
 function measureBar() { document.documentElement.style.setProperty("--barH", $("bottom").offsetHeight + "px"); }
 
@@ -488,7 +488,7 @@ function unlockColor(c) {
 /* ---------- たたく（敵が 近ければ 攻撃、そうで なければ ブロック） ---------- */
 function attackPower() {
   if (g.held === "weapon") { const e = g.art.weapons[g.equip.weapon]; return POWER.weapon + POWER.weaponBonus * Math.min(1, (e ? e.area : 0) / 0.5); }
-  return TOOL_KEYS.includes(g.held) && g.held !== "rod" ? POWER.tool[g.tools[g.held]] : POWER.hand;
+  return TOOL_KEYS.includes(g.held) && toolTiers(g.held) !== 1 ? POWER.tool[g.tools[g.held]] : POWER.hand;
 }
 function useHunger(n) { if (!creative()) g.hunger = Math.max(0, g.hunger - n); }
 function hit() {
@@ -505,6 +505,7 @@ function hit() {
   }
   const t = g.target;
   if (!t) { sfx.swish(); return null; }
+  if (g.held === "brush" && isColorBlock(t.id)) return paintBlock(t);   // ふで：こわさずに ぬりかえる（v3.3）
   const need = hitsNeeded(t.id, g.held, g.tools);
   if (!need) { toast("これは こわせないよ"); sfx.no(); return null; }
   const key = t.x + "," + t.y + "," + t.z;
@@ -513,18 +514,57 @@ function hit() {
   if (g.dig.hits < need) { sfx.knock(g.dig.hits); return "knock"; }
   // こわれた
   g.dig = null;
-  setBlock(t.x, t.y, t.z, B.AIR);
-  const drop = dropOf(t.id);
-  let msg = "";
-  if (drop) dropAt(drop, t.x, t.y, t.z, t.id);                    // 持ち物には 入れず、その場に 落とす（近づくと 吸いこむ）
-  if (t.id === B.LEAF && roll(0.3)) { dropAt(I.BERRY, t.x, t.y, t.z); msg = "きのみが おちて きた！"; }
-  if (t.id === B.FLOWER) { const c = nextColor("flower", g.colors); if (!(c && roll(0.5) && unlockColor(c))) msg = "おはなを つんだよ"; else msg = ""; }
-  if (t.id === B.STAR) { const c = nextColor("ore", g.colors); if (c && roll(0.15) && unlockColor(c)) msg = ""; }     // レア色：ほしのいしから
+  const msg = breakCell(t.x, t.y, t.z, t.id);
+  // ハンマー（v3.3）：ねらった 面に そって まわり 3×3 の しぜんの ブロックも こわす。ねらった ブロックより かたい 物は のこす
+  let more = 0;
+  if (TOOLS[g.held] && TOOLS[g.held].area && AREA_OK.has(t.id)) {
+    const [u, v] = t.ny ? [[1, 0, 0], [0, 0, 1]] : t.nx ? [[0, 1, 0], [0, 0, 1]] : [[1, 0, 0], [0, 1, 0]];   // ねらった 面に そった 2つの 向き
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      if (!a && !b) continue;
+      const x = t.x + u[0] * a + v[0] * b, y = t.y + u[1] * a + v[1] * b, z = t.z + u[2] * a + v[2] * b;
+      const id = g.world.get(x, y, z);
+      if (!AREA_OK.has(id) || hitsNeeded(id, g.held, g.tools) > need) continue;
+      breakCell(x, y, z, id); more++;
+    }
+    g.counters.area = (g.counters.area || 0) + more;
+  }
   if (msg) toast(msg);
-  g.counters.broke++;
-  addXp(t.id === B.COAL || t.id === B.STAR ? XP.ore : XP.block);
   sfx.break(); refreshHotbar(); updateTarget();
+  if (more) scanNear();
   return "broke";
+}
+/* 1マス こわす：その場に 落とす（持ち物には 入れず、近づくと 吸いこむ）・経験値・レア色。出す ことばを 返す */
+function breakCell(x, y, z, id) {
+  setBlock(x, y, z, B.AIR);
+  const drop = dropOf(id);
+  let msg = "";
+  if (drop) dropAt(drop, x, y, z, id);
+  if (id === B.LEAF && roll(0.3)) { dropAt(I.BERRY, x, y, z); msg = "きのみが おちて きた！"; }
+  if (id === B.FLOWER) { const c = nextColor("flower", g.colors); if (!(c && roll(0.5) && unlockColor(c))) msg = "おはなを つんだよ"; else msg = ""; }
+  if (id === B.STAR) { const c = nextColor("ore", g.colors); if (c && roll(0.15) && unlockColor(c)) msg = ""; }     // レア色：ほしのいしから
+  g.counters.broke++;
+  addXp(id === B.COAL || id === B.STAR ? XP.ore : XP.block);
+  dropLooseTorches(x, y, z);
+  return msg;
+}
+/* こわした マスに ついて いた たいまつ（上の 床の たいまつ・横の かべの たいまつ）も はずれて 落ちる（v3.3）。
+   [となりの 向き, その 向きに ある たいまつが この マスに ついて いる 時の 番号] */
+const TORCH_SUPPORT = [[[0, 1, 0], B.TORCH], [[1, 0, 0], B.TORCH_XN], [[-1, 0, 0], B.TORCH_XP], [[0, 0, 1], B.TORCH_ZN], [[0, 0, -1], B.TORCH_ZP]];
+function dropLooseTorches(x, y, z) {
+  for (const [[dx, dy, dz], tid] of TORCH_SUPPORT) {
+    if (g.world.get(x + dx, y + dy, z + dz) !== tid) continue;
+    setBlock(x + dx, y + dy, z + dz, B.AIR);
+    dropAt(B.TORCH, x + dx, y + dy, z + dz, tid);
+  }
+}
+/* ふで（v3.3）：いろブロックを えらんで いる 色に ぬりかえる。こわさないので 落ちる 物は ない */
+function paintBlock(t) {
+  const want = B.COLOR + g.colorSel;
+  if (t.id === want) { g.lastNo = "same-color"; toast("もう この いろだよ（いろは したの いろの ならびで かえてね）"); sfx.no(); return null; }
+  setBlock(t.x, t.y, t.z, want);
+  g.counters.paint = (g.counters.paint || 0) + 1; useHunger(PLAYER.hungerAct);
+  sfx.place(); updateTarget();
+  return "paint";
 }
 /* 「おく」ボタン：とびらを ねらって いたら あけしめ。食べ物なら 食べる（動物の そばなら 餌）、
    バケツなら 水を くむ／まく、ブロックなら 置く */
@@ -642,7 +682,11 @@ function placeBlock() {
   if (cur !== B.AIR && cur !== B.WATER && cur !== B.FLOWER) { g.lastNo = "filled"; return false; }
   if (cur === B.FLOWER && s.id === B.FLOWER) { g.lastNo = "filled"; return false; }
   const placeId = orientId(s.id, t);
-  if (!placeId) { g.lastNo = "ladder-wall"; toast("はしごは かべの よこに つけてね"); sfx.no(); return false; }
+  if (!placeId) {
+    if (s.id === B.TORCH) { g.lastNo = "torch-place"; toast("たいまつは ゆかの うえか かべの よこに つけてね"); }
+    else { g.lastNo = "ladder-wall"; toast("はしごは かべの よこに つけてね"); }
+    sfx.no(); return false;
+  }
   const p = g.player;
   if (BLOCKS[placeId].solid && p.overlapsCell(x, y, z)) {
     const r = roomFor(x, y, z);
@@ -671,6 +715,19 @@ function orientId(id, t) {
     if (t.nx === 1) return B.LADDER; if (t.nx === -1) return B.LADDER_XP;
     if (t.nz === 1) return B.LADDER_ZN; if (t.nz === -1) return B.LADDER_ZP;
     return 0;                                        // 床や 天井には つけない
+  }
+  if (isStair(id)) {
+    // かいだん・やね（v3.3）：のるんが 見て いる 向きに のぼる（高い 側が 向こう）。本家と 同じ 決め方
+    const fx = -Math.sin(g.yaw), fz = -Math.cos(g.yaw);
+    return id + (Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 2 : 3) : (fz > 0 ? 0 : 1));
+  }
+  if (id === B.TORCH) {
+    // たいまつ（v3.3）：床の 上 か かべの 横。天井・たいまつの 上には つけない
+    if (isTorch(t.id)) return 0;
+    if (t.ny === 1) return B.TORCH;
+    if (t.nx === 1) return B.TORCH_XN; if (t.nx === -1) return B.TORCH_XP;
+    if (t.nz === 1) return B.TORCH_ZN; if (t.nz === -1) return B.TORCH_ZP;
+    return 0;
   }
   return id;
 }
@@ -709,14 +766,16 @@ function doCraft() {
   if (o.item) left = invAdd(o.item, o.n);
   if (o.tool) { g.tools[o.tool] = o.tier; if (g.held === "hand" && o.tool !== "rod") g.held = o.tool; }
   g.counters.crafts++; bag.cursor = -1;
-  sfx.craft(); bagMsg(left ? "かばんが いっぱいで はいりきらなかった…" : r.name + " が できた！");
+  sfx.craft(); bagMsg(left ? "かばんが いっぱいで はいりきらなかった…" : r.name + " が できた！" + recipeNote(r));
   refreshAllUI(); renderBag(); touchSave();
   return true;
 }
+/* レシピの ひとこと（道具は 何が できるか、かいだん・やねは 使い方。v3.3） */
+const recipeNote = (r) => { const t = r.out.tool ? TOOLS[r.out.tool].desc : r.note; return t ? "　｜" + t : ""; };
 function pickRecipe(r) {
   if (r.size > bag.size) { bagMsg("「" + r.name + "」は さぎょうだいの ちかくで つくれるよ（3×3）"); sfx.no(); return; }
   bag.cells = layoutRecipe(r, bag.size);                       // 材料を 自動で マスに ならべる
-  bagMsg(r.name + "：" + Object.keys(r.need).map((id) => itemName(+id) + " " + (creative() ? "∞" : invCount(+id)) + "/" + r.need[id]).join("　"));
+  bagMsg(r.name + "：" + Object.keys(r.need).map((id) => itemName(+id) + " " + (creative() ? "∞" : invCount(+id)) + "/" + r.need[id]).join("　") + recipeNote(r));
   renderBag();
 }
 function cellBtn(cls, s, onTap, data) {
@@ -741,7 +800,7 @@ function renderBag() {
   if (bag.book) for (const rc of RECIPES) {
     const dim = !canMake(rc) || rc.size > bag.size || toolHave(rc);
     const b = cellBtn(dim ? "dim" : "", null, () => pickRecipe(rc), { id: rc.id });
-    b.appendChild(rc.out.item ? iconOf(rc.out.item) : drawIcon(rc.out.tool, rc.out.tier)); b.title = rc.name;
+    b.appendChild(rc.out.item ? iconOf(rc.out.item) : drawIcon(rc.out.tool, rc.out.tier)); b.title = rc.name + recipeNote(rc).replace("　｜", "：");
     book.appendChild(b);
   }
   const all = $("allItems"); all.innerHTML = "";
@@ -1159,7 +1218,7 @@ function newWorld(seed) {
   g.world = new World(seed === undefined ? (Math.random() * 0xffffffff) >>> 0 : seed);
   g.inv = new Array(INV_N).fill(null);
   for (const [id, n] of START_INV) invAdd(id, n);
-  g.sel = 0; g.tools = { pick: 0, axe: 0, shovel: 0, rod: 0 }; g.held = "hand";
+  g.sel = 0; g.tools = Object.fromEntries(TOOL_KEYS.map((k) => [k, 0])); g.held = "hand";
   g.colors = START_COLORS.slice(); g.colorSel = COLOR_INDEX.aka; g.hatColor = null;
   g.art = Save.emptyArt(); g.equip = { weapon: -1, pet: -1 };
   g.mode = "survival"; g.view = "third"; g.playerName = Save.DEFAULT_PLAYER;
@@ -1459,6 +1518,7 @@ if (DEBUG) {
     /* 速さの 目安：fps、1コマの 処理時間、描いて いる チャンク・三角形・描画回数 */
     perf: (reset) => ({ fps, jsMs, jsMax: reset ? (jsMax = 0) : jsMax, chunks: chunkMap.size, pending, tris: renderer.info.render.triangles, calls: renderer.info.render.calls, geos: renderer.info.memory.geometries }),
     block: (x, y, z) => g.world.get(x, y, z),
+    set: (x, y, z, id) => setBlock(x, y, z, id),   // 置いて 見た目も 作り直す（world.set は データだけ。v3.3）
     count: (id) => invCount(id),
     drop: (id, n, dx = 0, dz = 1.5) => { const p = g.player; return !!drops.spawn(id, n, p.x + dx, p.y + 0.5, p.z + dz, { vx: 0, vz: 0, vy: 0 }); },
     clearDrops: () => drops.clear(),

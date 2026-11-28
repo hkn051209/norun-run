@@ -5,14 +5,14 @@
    ========================================================= */
 import { WORLD, PLAYER, SLOTS, SLOT_KEY, NAMES_KEY, CODE_PREFIX } from "./config.js";
 import { BLOCKS, B } from "./blocks.js";
-import { ITEMS, INV_N, HOTBAR_N, TOOL_KEYS, TIER_MAX } from "./items.js";
+import { ITEMS, INV_N, HOTBAR_N, TOOL_KEYS, toolTiers } from "./items.js";
 import { COLOR_INDEX, START_COLORS } from "./colors.js";
 
 export const ART_MAX = 3;
 const PNG = "data:image/png;base64,";
 const ART_LIMIT = 300000;
 
-export const emptyArt = () => ({ weapons: [null, null, null], pets: [null, null, null], tools: { pick: null, axe: null, shovel: null, rod: null } });
+export const emptyArt = () => ({ weapons: [null, null, null], pets: [null, null, null], tools: Object.fromEntries(TOOL_KEYS.map((k) => [k, null])) });   // v3.3：ハンマー・ふでの 絵の 枠も
 export const defaultName = (i) => "データ" + (i + 1);
 export const DEFAULT_PLAYER = "のるん";
 export const cleanName = (s, max = 12) => String(s || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, max);
@@ -66,7 +66,7 @@ export function check(d) {
     inv.push(id && okItem(id) && n > 0 ? [id, Math.min(PLAYER.stack, n)] : 0);
   }
   const tools = {};
-  for (const k of TOOL_KEYS) tools[k] = Math.max(0, Math.min(k === "rod" ? 1 : TIER_MAX, (d.tools && d.tools[k]) | 0));
+  for (const k of TOOL_KEYS) tools[k] = Math.max(0, Math.min(toolTiers(k), (d.tools && d.tools[k]) | 0));   // 前の 版の データに 無い 道具（ハンマー・ふで）は 0
   const colors = START_COLORS.slice();
   for (const k of Array.isArray(d.colors) ? d.colors : []) if (k in COLOR_INDEX && !colors.includes(k)) colors.push(k);
   const creative = d.mode === "creative";

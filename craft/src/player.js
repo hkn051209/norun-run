@@ -1,11 +1,11 @@
 /* =========================================================
    のるんの 動きと 当たり判定（箱 vs ブロック）
    - 位置 (x, y, z) は 足もとの まんなか
-   - 横に ぶつかった 時、1段（1マス）なら 自動で 乗りこえる
+   - 横に ぶつかった 時、1段（1マス）なら 自動で 乗りこえる。かいだんの 半段（0.5マス）も（v3.3）
    - 世界の はしは 見えない かべ
    ========================================================= */
 import { WORLD, PLAYER } from "./config.js";
-import { B, isClimb, isTall } from "./blocks.js";
+import { B, BLOCKS, isClimb, isTall } from "./blocks.js";
 
 export class Player {
   constructor(world) {
@@ -42,7 +42,11 @@ export class Player {
     const y0 = Math.floor(y), y1 = Math.floor(y + this.h - 1e-7);
     const z0 = Math.floor(z - hw), z1 = Math.floor(z + hw - 1e-7);
     for (let yy = y0; yy <= y1; yy++) for (let zz = z0; zz <= z1; zz++) for (let xx = x0; xx <= x1; xx++) {
-      if (this.world.solid(xx, yy, zz)) return true;
+      if (!this.world.solid(xx, yy, zz)) continue;
+      // かいだん・やね（v3.3）：箱の 形で しらべる（箱に かからなければ ぶつからない）
+      const bx = BLOCKS[this.world.get(xx, yy, zz)].boxes;
+      if (!bx) return true;
+      for (const b of bx) if (x + hw > xx + b[0] && x - hw < xx + b[3] && y + this.h > yy + b[1] && y < yy + b[4] && z + hw > zz + b[2] && z - hw < zz + b[5]) return true;
     }
     // しまった とびらは 1.5マスの 高さ：1つ 下の マスの とびらが 足もとまで とどいて いるか（v3.2）
     const yb = Math.floor(y - 0.5);
@@ -59,9 +63,9 @@ export class Player {
     if (!d) return;
     const nx = this.x + (axis === 0 ? d : 0), nz = this.z + (axis === 2 ? d : 0);
     if (!this.collides(nx, this.y, nz)) { this.x = nx; this.z = nz; return; }
-    // 1段の 乗りこえ
-    const up = 1.001;
-    if (canStep && !this.collides(this.x, this.y + up, this.z) && !this.collides(nx, this.y + up, nz)) {
+    // 乗りこえ：まず 半段（かいだん・やね。v3.3）、だめなら 1段。ふつうの ブロックは 半段では こえられないので 今までどおり
+    if (canStep) for (const up of [0.501, 1.001]) {
+      if (this.collides(this.x, this.y + up, this.z) || this.collides(nx, this.y + up, nz)) continue;
       this.y += up; this.x = nx; this.z = nz; this.stepVis -= up;
       if (this.vy < 0) this.vy = 0;
       return;

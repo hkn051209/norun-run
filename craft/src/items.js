@@ -31,24 +31,35 @@ export const ALL_ITEMS = [
   B.GRASS, B.DIRT, B.STONE, B.SAND, B.LOG, B.LEAF, B.PLANK, B.GLASS, B.BRICK,
   B.SNOW, B.ICE, B.COAL, B.STAR, B.LAMP, B.SNOWMAN, B.BENCH, B.BED, B.FLOWER, B.COLOR,
   B.DOOR, B.LADDER,
+  B.STAIR_PLANK, B.STAIR_STONE, B.ROOF_RED, B.ROOF_BLUE, B.TORCH,   // v3.3
   I.STICK, I.FISH, I.BERRY, I.COOKIE, I.BUCKET, I.WATER_BUCKET,
 ];
 
 /* さいしょの 持ち物 */
 export const START_INV = [[B.COLOR, 8]];
 
-/* 道具。cls＝とくいな ブロックの なかま。段階：1＝木、2＝石、3＝ほし */
+/* 道具。cls＝とくいな ブロックの なかま（いくつでも よい）。段階：1＝木、2＝石、3＝ほし。
+   tiers：段階の 数（1＝段階なし。つりざお・ふで）。slow：とくいな ブロックでも 1つの ブロックに かかる 回数が これだけ 多い
+   desc：何が はやく なるか／何が できるか（持ちかえた 時と レシピ本に 出る） */
 export const TOOLS = {
-  pick: { name: "ピッケル", cls: "rock" },
-  axe: { name: "おの", cls: "wood" },
-  shovel: { name: "シャベル", cls: "soil" },
-  rod: { name: "つりざお", cls: null },
+  pick: { name: "ピッケル", cls: "rock", desc: "いし・くろいし・ほしのいし・れんが・こおり・やねが はやい" },
+  axe: { name: "おの", cls: "wood", desc: "き・いた・さぎょうだい・とびら・いたの かいだんが はやい" },
+  shovel: { name: "シャベル", cls: "soil", desc: "くさ・つち・すな・ゆきが はやい" },
+  rod: { name: "つりざお", cls: null, tiers: 1, desc: "みずの そばで つりが できる" },
+  // v3.3：せいち・ほりすすむ 用。しぜんの ブロックを まわり 3×3 まとめて こわす（1つに かかる 回数は ピッケル・シャベルより 1回 多い）
+  hammer: { name: "ハンマー", cls: ["rock", "soil"], slow: 1, area: true, desc: "つち・いし などを まわり 3×3 まとめて こわす（いえの ブロックは こわさない）" },
+  // v3.3：いえづくり 用。いろブロックを こわさずに ぬりかえる
+  brush: { name: "ふで", cls: null, tiers: 1, desc: "いろブロックを たたくと、えらんで いる いろに ぬりかえる" },
 };
-export const TOOL_KEYS = ["pick", "axe", "shovel", "rod"];
+export const TOOL_KEYS = ["pick", "axe", "shovel", "hammer", "brush", "rod"];
 export const TIER_MAX = 3;
 export const TIER_NAME = ["", "きの ", "いしの ", "ほしの "];
 export const TIER_SHORT = ["", "き", "いし", "ほし"];
-export const toolName = (key, tier) => (key === "rod" ? "" : TIER_NAME[tier] || "") + TOOLS[key].name;
+export const toolTiers = (key) => TOOLS[key].tiers || TIER_MAX;
+export const toolName = (key, tier) => (toolTiers(key) === 1 ? "" : TIER_NAME[tier] || "") + TOOLS[key].name;
+export const toolFits = (key, cls) => { const t = TOOLS[key]; return !!t && !!t.cls && !!cls && (Array.isArray(t.cls) ? t.cls.includes(cls) : t.cls === cls); };
+/* ハンマーで まとめて こわせる「しぜんの ブロック」（いえに つかう れんが・いた・かいだん・やね・ガラス等は 入れない） */
+export const AREA_OK = new Set([B.GRASS, B.DIRT, B.SAND, B.SNOW, B.STONE, B.ICE, B.COAL, B.STAR]);
 
 /* かたさ：たたく 回数 [すで, 木, 石, ほし]。1回で こわれる 物は 作らない（さいてい 2回） */
 const H = (cls, hits) => ({ cls, hits });
@@ -60,21 +71,24 @@ export const HARD = {
   [B.COAL]: H("rock", [7, 4, 3, 2]), [B.STAR]: H("rock", [12, 8, 4, 2]),
   [B.COLOR]: H(null, [3, 3, 3, 3]),
   [B.DOOR]: H("wood", [3, 2, 2, 2]), [B.LADDER]: H("wood", [2, 2, 2, 2]),
+  // v3.3
+  [B.STAIR_PLANK]: H("wood", [4, 2, 2, 2]), [B.STAIR_STONE]: H("rock", [6, 3, 2, 2]),
+  [B.ROOF_RED]: H("rock", [5, 3, 2, 2]), [B.ROOF_BLUE]: H("rock", [5, 3, 2, 2]), [B.TORCH]: H(null, [2, 2, 2, 2]),
 };
 export function hitsNeeded(blockId, held, tools) {
   const def = BLOCKS[blockId];
   if (!def || !def.breakable) return 0;
   const h = HARD[isColorBlock(blockId) ? B.COLOR : def.drop || blockId];
   if (!h) return 3;
-  const t = TOOLS[held];
-  const tier = t && t.cls && t.cls === h.cls ? Math.max(0, Math.min(TIER_MAX, tools[held] | 0)) : 0;
-  return Math.max(2, h.hits[tier]);
+  const fits = toolFits(held, h.cls);
+  const tier = fits ? Math.max(0, Math.min(TIER_MAX, tools[held] | 0)) : 0;
+  return Math.max(2, h.hits[tier] + (fits && tier && TOOLS[held].slow ? TOOLS[held].slow : 0));
 }
 /* こわした 時に 手に 入る 持ち物の 番号（0＝なし） */
 export function dropOf(blockId) {
   if (isColorBlock(blockId)) return B.COLOR;
   if (blockId === B.FLOWER) return 0;
-  if (BLOCKS[blockId] && BLOCKS[blockId].drop) return BLOCKS[blockId].drop;   // とびら・はしごは 向きに かかわらず 1種類
+  if (BLOCKS[blockId] && BLOCKS[blockId].drop) return BLOCKS[blockId].drop;   // とびら・はしご・かいだん・やね・たいまつは 向きに かかわらず 1種類
   return blockId;
 }
 
@@ -100,6 +114,9 @@ export const RECIPES = [
   ...tool3(1, "きの ", B.PLANK, "", 1),
   ...tool3(2, "いしの ", B.STONE, "", 2),
   ...tool3(3, "ほしの ", B.STAR, "", 3),
+  // v3.3：ハンマー（き／いし／ほし）
+  ...[[1, "きの ", B.PLANK], [2, "いしの ", B.STONE], [3, "ほしの ", B.STAR]].map(([tier, name, mat]) => (
+    { id: "hammer" + tier, name: name + "ハンマー", grid: ["MMM", "MSM", ".S."], key: { M: mat, S: I.STICK }, out: { tool: "hammer", tier } })),
   { id: "rod", name: "つりざお", grid: ["..S", ".SP", "S.P"], key: { S: I.STICK, P: B.PLANK }, out: { tool: "rod", tier: 1 } },
   { id: "bed", name: "ベッド", grid: ["FFF", "PPP"], key: { F: B.LEAF, P: B.PLANK }, out: { item: B.BED, n: 1 } },
   { id: "lamp", name: "あかりけっしょう", grid: ["H", "S"], key: { H: B.STAR, S: I.STICK }, out: { item: B.LAMP, n: 2 } },
@@ -112,6 +129,13 @@ export const RECIPES = [
   { id: "door", name: "とびら", grid: ["PP", "PP", "PP"], key: { P: B.PLANK }, out: { item: B.DOOR, n: 2 } },
   { id: "ladder", name: "はしご", grid: ["S.S", "SSS", "S.S"], key: { S: I.STICK }, out: { item: B.LADDER, n: 3 } },
   { id: "bucket", name: "バケツ", grid: ["M.M", ".M."], key: { M: B.STONE }, out: { item: I.BUCKET, n: 1 } },
+  // v3.3：かいだん・やね・たいまつ・ふで。note は レシピ本で えらんだ 時に 出る
+  { id: "stair-plank", name: "いたの かいだん", note: "のぼれる かいだん。やねにも つかえる", grid: ["P..", "PP.", "PPP"], key: { P: B.PLANK }, out: { item: B.STAIR_PLANK, n: 4 } },
+  { id: "stair-stone", name: "いしの かいだん", note: "のぼれる かいだん。やねにも つかえる", grid: ["P..", "PP.", "PPP"], key: { P: B.STONE }, out: { item: B.STAIR_STONE, n: 4 } },
+  { id: "roof-red", name: "あかい やね", note: "ならべると ななめの やねに なる（かいだんの かたち）", grid: [".R.", "R.R"], key: { R: B.BRICK }, out: { item: B.ROOF_RED, n: 4 } },
+  { id: "roof-blue", name: "あおい やね", note: "ならべると ななめの やねに なる（かいだんの かたち）", grid: [".R.", "R.R"], key: { R: B.ICE }, out: { item: B.ROOF_BLUE, n: 4 } },
+  { id: "torch", name: "たいまつ", note: "ゆかや かべに つける あかり", grid: ["K", "S"], key: { K: B.COAL, S: I.STICK }, out: { item: B.TORCH, n: 4 } },
+  { id: "brush", name: "ふで", grid: ["F", "S"], key: { F: B.LEAF, S: I.STICK }, out: { tool: "brush", tier: 1 } },
 ];
 for (const r of RECIPES) {
   r.rows = r.grid.length; r.cols = Math.max(...r.grid.map((s) => s.length));

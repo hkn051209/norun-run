@@ -5,7 +5,7 @@
    - 生成の 順：高さと バイオーム → 地面と 水 → 洞窟 → 鉱石と 結晶 → 木 → おはな
    ========================================================= */
 import { WORLD, NIGHT } from "./config.js";
-import { B, BLOCKS, BLOCK_COUNT, isSolid, isSky } from "./blocks.js";
+import { B, BLOCKS, BLOCK_COUNT, isSolid, isSky, lightOf } from "./blocks.js";
 
 export const BIOME = { PLAINS: 0, FOREST: 1, SNOW: 2, WATER: 3 };
 export const BIOME_NAME = ["そうげん", "もり", "ゆきはら", "みずべ"];
@@ -161,10 +161,10 @@ export class World {
     this.biome = g.biome;
     this.changes = new Map();                 // 変えた 所だけ：位置番号 → ブロック番号
     this.skyTop = new Int8Array(SX * SZ);     // 柱ごと：空を さえぎる いちばん 上の ブロックの y（なければ -1）
-    this.lights = new Map();                  // あかり（あかりけっしょう）の 場所：位置番号 → [x, y, z]
+    this.lights = new Map();                  // あかり（あかりけっしょう・たいまつ）の 場所：位置番号 → [x, y, z, 照らす きょり]
     for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) this.updateTop(x, z);
     const d = this.data;
-    for (let i = 0; i < d.length; i++) if (d[i] === B.LAMP) this.lights.set(i, [i % SX, Math.floor(i / (SX * SZ)), Math.floor(i / SX) % SZ]);
+    for (let i = 0; i < d.length; i++) { const r = lightOf(d[i]); if (r) this.lights.set(i, [i % SX, Math.floor(i / (SX * SZ)), Math.floor(i / SX) % SZ, r]); }
   }
   updateTop(x, z) {
     let y = SY - 1;
@@ -182,7 +182,8 @@ export class World {
     const x = i % SX, y = Math.floor(i / (SX * SZ)), z = Math.floor(i / SX) % SZ;
     this.data[i] = id;
     if (this.base[i] === id) this.changes.delete(i); else this.changes.set(i, id);
-    if (id === B.LAMP) this.lights.set(i, [x, y, z]); else this.lights.delete(i);
+    const r = lightOf(id);
+    if (r) this.lights.set(i, [x, y, z, r]); else this.lights.delete(i);   // あかりけっしょう・たいまつ（v3.3：4つめは 照らす きょり）
     this.updateTop(x, z);
   }
   set(x, y, z, id) {
@@ -225,7 +226,7 @@ export class World {
     let best = 0;
     for (let k = 0; k < list.length; k++) {
       const L = list[k], dx = L[0] + 0.5 - x, dy = L[1] + 0.5 - y, dz = L[2] + 0.5 - z;
-      const v = 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / NIGHT.lampR;
+      const v = 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / (L[3] || NIGHT.lampR);
       if (v > best) best = v;
     }
     return best;
